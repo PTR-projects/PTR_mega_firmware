@@ -1,8 +1,11 @@
 #pragma once
 
+#include <stdbool.h>
 #include "esp_err.h"
 #include "AHRS_driver.h"
 #include "Packet_custom_cansat.h"
+
+#define CANSAT_BATCH_COUNT 4   /*!< Number of batches released by the automatic sequence. */
 
 /**
  * @brief Enum representing the cansat deployment states.
@@ -13,6 +16,7 @@ typedef enum {
     CANSAT_DEPLOY_BATCH1,   /*!< Batch 1 deployed at the computed time-to-apogee. */
     CANSAT_DEPLOY_BATCH2,   /*!< Batch 2 deployed one inter-batch delay after batch 1. */
     CANSAT_DEPLOY_BATCH3,   /*!< Batch 3 deployed one inter-batch delay after batch 2. */
+    CANSAT_DEPLOY_BATCH4,   /*!< Batch 4 deployed one inter-batch delay after batch 3 (last batch). */
     CANSAT_DEPLOYED,        /*!< All batches deployed, apogee passed. */
     CANSAT_MANUAL,          /*!< Manual override — batches controlled individually via forceOpen/forceClose. */
 } cansat_state_t;
@@ -23,8 +27,8 @@ typedef enum {
 typedef struct {
     cansat_state_t state;            /*!< Current deployment state. */
     uint8_t        state_ready;      /*!< Flag: entry actions for current state have run. */
-    uint8_t        batches_deployed; /*!< Number of batches deployed by the automatic sequence (0–3). */
-    uint8_t        batch_open[3];    /*!< Per-batch open state: 1 = open, 0 = closed. Index 0 = batch 1. */
+    uint8_t        batches_deployed; /*!< Number of batches deployed by the automatic sequence (0–CANSAT_BATCH_COUNT). */
+    uint8_t        batch_open[CANSAT_BATCH_COUNT]; /*!< Per-batch open state: 1 = open, 0 = closed. Index 0 = batch 1. */
 } Cansat_t;
 
 /**
@@ -47,6 +51,15 @@ esp_err_t Cansat_fsd(uint64_t time_ms);
 void Cansat_arm();
 
 /**
+ * @brief Keeps the deployment state machine armed together with the flight computer.
+ *        Call every main loop iteration, from the same task as Cansat_fsd().
+ *        IDLE -> ARMED when the flight computer is armed (manually or automatically),
+ *        ARMED -> IDLE when it is disarmed. A running sequence, DEPLOYED and MANUAL are not changed.
+ * @param[in] fsd_armed true when FSD_checkArmed() == ARMED.
+ */
+void Cansat_updateArm(bool fsd_armed);
+
+/**
  * @brief Disarms the deployment state machine (returns to IDLE, resets all batch states).
  */
 void Cansat_disarm();
@@ -63,15 +76,15 @@ void Cansat_exitManual();
 
 /**
  * @brief Opens (deploys) the specified batch. Only executes when in CANSAT_MANUAL state.
- *        Ignored when batch is outside 1–3.
- * @param[in] batch Batch number to open (1–3).
+ *        Ignored when batch is outside 1–CANSAT_BATCH_COUNT.
+ * @param[in] batch Batch number to open (1–CANSAT_BATCH_COUNT).
  */
 void Cansat_forceOpen(uint8_t batch);
 
 /**
  * @brief Closes the specified batch. Only executes when in CANSAT_MANUAL state.
- *        Ignored when batch is outside 1–3.
- * @param[in] batch Batch number to close (1–3).
+ *        Ignored when batch is outside 1–CANSAT_BATCH_COUNT.
+ * @param[in] batch Batch number to close (1–CANSAT_BATCH_COUNT).
  */
 void Cansat_forceClose(uint8_t batch);
 

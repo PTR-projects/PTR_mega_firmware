@@ -107,6 +107,8 @@ void IRAM_ATTR task_kpptr_main(void *pvParameter){
 		FSD_detect(time_us/1000);
 
 #ifdef CFG_CANSAT_ROCKET
+		// Cansat sequence is armed whenever FSD is armed (manual or auto arming)
+		Cansat_updateArm(FSD_checkArmed() == ARMED);
 		if(FSD_getState() > FLIGHTSTATE_BOOST)
 			Cansat_fsd(time_us/1000);
 #endif
@@ -372,6 +374,7 @@ void task_kpptr_effector(void *pvParameter){
 	Effector_register(EFFECTOR_CANSAT_1, EFFECTOR_TYPE_SERVO_SBUS, (effector_hw_t){.servo_sbus.channel = 1}, 100, 0, true, 0);
 	Effector_register(EFFECTOR_CANSAT_2, EFFECTOR_TYPE_SERVO_SBUS, (effector_hw_t){.servo_sbus.channel = 2}, 100, 0, true, 0);
 	Effector_register(EFFECTOR_CANSAT_3, EFFECTOR_TYPE_SERVO_SBUS, (effector_hw_t){.servo_sbus.channel = 3}, 100, 0, true, 0);
+	Effector_register(EFFECTOR_CANSAT_4, EFFECTOR_TYPE_SERVO_SBUS, (effector_hw_t){.servo_sbus.channel = 4}, 100, 0, true, 0);
 #endif
 
 	ESP_LOGI(TAG, "Task Effetor - ready!");
@@ -520,9 +523,6 @@ void task_kpptr_sysmgr(void *pvParameter){
 				}
 				if((esp_timer_get_time() - ready_to_arm_time) > auto_arming_time && auto_arming == true){
 					FSD_arming();
-#ifdef CFG_CANSAT_ROCKET
-					Cansat_arm();
-#endif
 					ready_to_arm_time_passed = 1;
 				}
 			}

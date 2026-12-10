@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdbool.h>
+#include <string.h>
 #include "esp_log.h"
 #include "esp_err.h"
 #include "esp_system.h"
@@ -12,27 +13,30 @@
 
 #define TIME_ELAPSED(start_ms, now_ms, wait_ms)  (start_ms <= (now_ms - wait_ms))
 
-#define CANSAT_BATCH_COUNT              3      /*!< Number of batches in the automatic sequence. */
 #define CANSAT_BATCH_INTERVAL_S         0.5f   /*!< Wall-clock delay between consecutive batch deployments. [s] */
 #define CANSAT_LAST_BATCH_TO_APOGEE_S   1.0f   /*!< Deploy the last batch this long before apogee. [s] */
 #define CANSAT_FIRST_BATCH_TIME_S       (CANSAT_LAST_BATCH_TO_APOGEE_S + ((CANSAT_BATCH_COUNT - 1) * CANSAT_BATCH_INTERVAL_S))
 #define CANSAT_COUNTDOWN_HYSTERESIS_S   0.5f   /*!< Estimate must exceed the first gate by this much before the countdown can arm. [s] */
 #define CANSAT_COUNTDOWN_LATCH_S        (CANSAT_FIRST_BATCH_TIME_S + CANSAT_COUNTDOWN_HYSTERESIS_S)
 #define CANSAT_BATCH_INTERVAL_MS        ((uint64_t)(CANSAT_BATCH_INTERVAL_S * 1000.0f))
-#define CANSAT_POST_BATCH3_TIMEOUT_MS   3000   /*!< Fallback: transition to DEPLOYED this many ms after batch 3. */
+#define CANSAT_POST_LAST_BATCH_TIMEOUT_MS 3000 /*!< Fallback: transition to DEPLOYED this many ms after the last batch. */
 
 //----- Private function declarations ----------
 static void CansatState_IDLE         (uint64_t time_ms, Cansat_t * cs, AHRS_t * ahrs);
 static void CansatState_ARMED        (uint64_t time_ms, Cansat_t * cs, AHRS_t * ahrs);
-static void CansatState_DEPLOY_BATCH1(uint64_t time_ms, Cansat_t * cs, AHRS_t * ahrs);
-static void CansatState_DEPLOY_BATCH2(uint64_t time_ms, Cansat_t * cs, AHRS_t * ahrs);
-static void CansatState_DEPLOY_BATCH3(uint64_t time_ms, Cansat_t * cs, AHRS_t * ahrs);
+static void CansatState_DEPLOY_BATCH (uint64_t time_ms, Cansat_t * cs, AHRS_t * ahrs, uint8_t batch);
 static void CansatState_DEPLOYED     (uint64_t time_ms, Cansat_t * cs, AHRS_t * ahrs);
 static void CansatState_MANUAL       (uint64_t time_ms, Cansat_t * cs, AHRS_t * ahrs);
 
 static void Cansat_deployBatch(uint8_t batch);
 static void Cansat_closeBatch (uint8_t batch);
 static effector_id_t Cansat_batchEffector(uint8_t batch);
+
+// Deploy states must be contiguous, one per batch, so state <-> batch number maps by offset.
+_Static_assert(CANSAT_DEPLOY_BATCH1 + CANSAT_BATCH_COUNT - 1 == CANSAT_DEPLOY_BATCH4,
+               "One CANSAT_DEPLOY_BATCHn state per batch is required");
+_Static_assert(CANSAT_DEPLOY_BATCH4 + 1 == CANSAT_DEPLOYED,
+               "CANSAT_DEPLOYED must follow the last deploy state");
 
 //----- Private variables ----------
 static const char *TAG = "Cansat";
@@ -55,9 +59,7 @@ esp_err_t Cansat_init(AHRS_t * ahrs){
     cansat_d.state            = CANSAT_IDLE;
     cansat_d.state_ready      = false;
     cansat_d.batches_deployed = 0;
-    cansat_d.batch_open[0]    = false;
-    cansat_d.batch_open[1]    = false;
-    cansat_d.batch_open[2]    = false;
+    memset(cansat_d.batch_open, 0, sizeof(cansat_d.batch_open));
 
     return ESP_OK;
 }
@@ -72,13 +74,19 @@ void Cansat_arm(){
     ESP_LOGI(TAG, "Armed");
 }
 
+void Cansat_updateArm(bool fsd_armed){
+    if(fsd_armed && (cansat_d.state == CANSAT_IDLE)){
+        Cansat_arm();
+    } else if(!fsd_armed && (cansat_d.state == CANSAT_ARMED)){
+        Cansat_disarm();
+    }
+}
+
 void Cansat_disarm(){
     cansat_d.state            = CANSAT_IDLE;
     cansat_d.state_ready      = false;
     cansat_d.batches_deployed = 0;
-    cansat_d.batch_open[0]    = false;
-    cansat_d.batch_open[1]    = false;
-    cansat_d.batch_open[2]    = false;
+    memset(cansat_d.batch_open, 0, sizeof(cansat_d.batch_open));
     ESP_LOGI(TAG, "Disarmed");
 }
 
@@ -92,14 +100,12 @@ void Cansat_exitManual(){
     cansat_d.state            = CANSAT_IDLE;
     cansat_d.state_ready      = false;
     cansat_d.batches_deployed = 0;
-    cansat_d.batch_open[0]    = false;
-    cansat_d.batch_open[1]    = false;
-    cansat_d.batch_open[2]    = false;
+    memset(cansat_d.batch_open, 0, sizeof(cansat_d.batch_open));
     ESP_LOGW(TAG, "Exiting manual mode, returning to IDLE");
 }
 
 void Cansat_forceOpen(uint8_t batch){
-    if(batch < 1 || batch > 3){
+    if(batch < 1 || batch > CANSAT_BATCH_COUNT){
         ESP_LOGE(TAG, "forceOpen ignored - batch %u out of range", batch);
         return;
     }
@@ -112,7 +118,7 @@ void Cansat_forceOpen(uint8_t batch){
 }
 
 void Cansat_forceClose(uint8_t batch){
-    if(batch < 1 || batch > 3){
+    if(batch < 1 || batch > CANSAT_BATCH_COUNT){
         ESP_LOGE(TAG, "forceClose ignored - batch %u out of range", batch);
         return;
     }
@@ -143,15 +149,10 @@ esp_err_t Cansat_fsd(uint64_t time_ms){
         break;
 
     case CANSAT_DEPLOY_BATCH1:
-        CansatState_DEPLOY_BATCH1(time_ms, cs, ahrs);
-        break;
-
     case CANSAT_DEPLOY_BATCH2:
-        CansatState_DEPLOY_BATCH2(time_ms, cs, ahrs);
-        break;
-
     case CANSAT_DEPLOY_BATCH3:
-        CansatState_DEPLOY_BATCH3(time_ms, cs, ahrs);
+    case CANSAT_DEPLOY_BATCH4:
+        CansatState_DEPLOY_BATCH(time_ms, cs, ahrs, (uint8_t)(cansat_d.state - CANSAT_DEPLOY_BATCH1 + 1));
         break;
 
     case CANSAT_DEPLOYED:
@@ -210,64 +211,33 @@ static void CansatState_ARMED(uint64_t time_ms, Cansat_t * cs, AHRS_t * ahrs){
     }
 }
 
-static void CansatState_DEPLOY_BATCH1(uint64_t time_ms, Cansat_t * cs, AHRS_t * ahrs){
+static void CansatState_DEPLOY_BATCH(uint64_t time_ms, Cansat_t * cs, AHRS_t * ahrs, uint8_t batch){
     //Executed only once
     if(!(cs->state_ready)){
-        cs->state_ready        = true;
-        stateChangeTime        = time_ms;
-        cs->batches_deployed   = 1;
-        cs->batch_open[0]      = true;
+        cs->state_ready           = true;
+        stateChangeTime           = time_ms;
+        cs->batches_deployed      = batch;
+        cs->batch_open[batch - 1] = true;
 
-        Cansat_deployBatch(1);
+        Cansat_deployBatch(batch);
     }
 
     //Executed every loop
 
     //State change conditions
-    if(TIME_ELAPSED(stateChangeTime, time_ms, CANSAT_BATCH_INTERVAL_MS)){
-        cs->state       = CANSAT_DEPLOY_BATCH2;
-        cs->state_ready = false;
-    }
-}
-
-static void CansatState_DEPLOY_BATCH2(uint64_t time_ms, Cansat_t * cs, AHRS_t * ahrs){
-    //Executed only once
-    if(!(cs->state_ready)){
-        cs->state_ready        = true;
-        stateChangeTime        = time_ms;
-        cs->batches_deployed   = 2;
-        cs->batch_open[1]      = true;
-
-        Cansat_deployBatch(2);
-    }
-
-    //Executed every loop
-
-    //State change conditions
-    if(TIME_ELAPSED(stateChangeTime, time_ms, CANSAT_BATCH_INTERVAL_MS)){
-        cs->state       = CANSAT_DEPLOY_BATCH3;
-        cs->state_ready = false;
-    }
-}
-
-static void CansatState_DEPLOY_BATCH3(uint64_t time_ms, Cansat_t * cs, AHRS_t * ahrs){
-    //Executed only once
-    if(!(cs->state_ready)){
-        cs->state_ready        = true;
-        stateChangeTime        = time_ms;
-        cs->batches_deployed   = 3;
-        cs->batch_open[2]      = true;
-
-        Cansat_deployBatch(3);
-    }
-
-    //Executed every loop
-
-    //State change conditions: apogee passed (ascent_rate went non-positive)
-    //or fallback timeout in case ascent_rate estimate is noisy
-    if((ahrs->ascent_rate <= 0.0f) || TIME_ELAPSED(stateChangeTime, time_ms, CANSAT_POST_BATCH3_TIMEOUT_MS)){
-        cs->state       = CANSAT_DEPLOYED;
-        cs->state_ready = false;
+    if(batch < CANSAT_BATCH_COUNT){
+        // Next batch one inter-batch delay later
+        if(TIME_ELAPSED(stateChangeTime, time_ms, CANSAT_BATCH_INTERVAL_MS)){
+            cs->state       = (cansat_state_t)(CANSAT_DEPLOY_BATCH1 + batch);
+            cs->state_ready = false;
+        }
+    } else {
+        // Last batch: apogee passed (ascent_rate went non-positive)
+        // or fallback timeout in case ascent_rate estimate is noisy
+        if((ahrs->ascent_rate <= 0.0f) || TIME_ELAPSED(stateChangeTime, time_ms, CANSAT_POST_LAST_BATCH_TIMEOUT_MS)){
+            cs->state       = CANSAT_DEPLOYED;
+            cs->state_ready = false;
+        }
     }
 }
 
@@ -289,8 +259,8 @@ static void CansatState_MANUAL(uint64_t time_ms, Cansat_t * cs, AHRS_t * ahrs){
     if(!(cs->state_ready)){
         cs->state_ready = true;
         stateChangeTime = time_ms;
-        ESP_LOGW(TAG, "Manual mode active. Batches: 1=%d 2=%d 3=%d",
-                 cs->batch_open[0], cs->batch_open[1], cs->batch_open[2]);
+        ESP_LOGW(TAG, "Manual mode active. Batches: 1=%d 2=%d 3=%d 4=%d",
+                 cs->batch_open[0], cs->batch_open[1], cs->batch_open[2], cs->batch_open[3]);
     }
 
     //Executed every loop
@@ -381,6 +351,7 @@ static effector_id_t Cansat_batchEffector(uint8_t batch){
     case 1: return EFFECTOR_CANSAT_1;
     case 2: return EFFECTOR_CANSAT_2;
     case 3: return EFFECTOR_CANSAT_3;
+    case 4: return EFFECTOR_CANSAT_4;
     default: return EFFECTOR_MAX_COUNT;
     }
 }
