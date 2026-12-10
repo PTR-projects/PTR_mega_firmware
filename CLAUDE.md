@@ -21,6 +21,7 @@ pio run -e PTR_mega_v1_0 -t upload       # flash app
 pio run -e PTR_mega_v1_0 -t uploadfs     # flash web UI SPIFFS image (see warning below)
 pio device monitor -b 115200
 pio check -e PTR_mega_v1_0               # cppcheck exactly as CI runs it
+pio test -e native                       # host unit tests (test/test_*, needs gcc)
 make -C components/GNSS_driver/host_test run   # only host unit test (UBX parser, gcc + ASan/UBSan)
 ```
 `app_main` sleeps 5 s before init so a serial monitor can attach.
@@ -33,7 +34,7 @@ make -C components/GNSS_driver/host_test run   # only host unit test (UBX parser
 | PTR_mini_v0_1 | **CONFIG_BOARD_ARECORDER_VER_3_REV_0** → board_arecorder_ver_3_rev_0.h (note name mismatch; has SD card) | S3 | 32 MB |
 | PTR_mini_v1_0 | CONFIG_BOARD_PTR_MINI_VER_1_REV_0 → board_ptr_mini_ver_1_rev_0.h | S3 | 32 MB |
 | PTR_micro_v0_1 | CONFIG_BOARD_PTR_MICRO_VER_0_REV_1 → board_ptr_micro_ver_0_rev_1.h | **C3, single core, FreeRTOS 100 Hz** | 4 MB |
-| native | host Unity tests (no suites in `test/` yet) | – | – |
+| native | host Unity tests: `test/test_effector` (mega-like board), `test/test_effector_micro` (2 IGN, no servo/S.BUS), `test/test_cansat` (Cansat → events → S.BUS); IDF/driver stubs in `test/stubs`, suites `#include` the component `.c` (one component per file: each has a `static TAG`) | – | – |
 
 Each env has its own committed `sdkconfig.<env>`. All builds also define `CI_BUILD`, `TARGET_ESP`,
 `VERSION_TAG` (from env var `VERSION_TAG`; CI sets it to `git describe --tags --always`).
@@ -65,7 +66,7 @@ reporting `SysMgr_checkout(<component>, check_fail/ready)`.
 | task | core | prio (MAX-n) | period | job |
 |---|---|---|---|---|
 | main | 1 (0 on C3) | -1 | 100 Hz (`CONFIG_MAIN_LOOP_FREQUENCY`) | GPS + Sensors → AHRS → FSD → Cansat; pack `DataPackage_t` into DataManager ring buffer; LoRa telemetry every 2 s, tracker offset 500 ms; web live data 1 Hz |
-| effector | 0 | -2 | 20 ms | IGN/Servo/SBUS init, `Effector_register(...)`, `Effector_srv()` |
+| effector | 0 | -2 | 20 ms | IGN/Servo/SBUS init, `Effector_init()` (type defaults, no event actions), event bindings (`Effector_bindEvent`), Cansat effector config, `Effector_srv()` (delayed event actions, igniter pulse end) |
 | storage | 0 | -3 | ≥2 ticks | drains ring buffer to SimpleFS **only while BOOST ≤ state < SHUTDOWN**; on SHUTDOWN exports to SD (if `SD_ENABLED`) then erases |
 | telemetry | 0 | -4 | tight loop | `LORA_init`, `TMTC_process()` (RX dispatch + TX with listen-before-talk) |
 | sysmgr | 0 | -10 | 10 Hz | health aggregation → status/arm LEDs, web status, **auto-arming** (Preferences, 30–300 s after all-ready), buzzer on state change |
@@ -80,9 +81,9 @@ buffer (`DA_MAIN_QUEUE_SIZE 100`) between main and storage. Main-loop functions 
 - **GNSS_driver**: NMEA + u-blox UBX (`ubx_parser.c` is host-testable, keep it IDF-free).
 - **AHRS_driver**: quaternion attitude + Kalman altitude/ascent (`KF_AltitudeAscent.c`).
 - **FlightStateDetector**: `flightstate_t` STARTUP → PREFLIGHT → BOOST → (2nd stage states) → FREEFLIGHT → FREEFALL → DRAGCHUTE_FALL → MAINSHUTE_FALL → LANDING … SHUTDOWN. Enum **order matters** (code compares with `<`/`>=`). Settings from Preferences (main/drogue alt, rail height, tilt, staging).
-- **Effector_driver**: logical effectors (`effector_ids.h`, contiguous zero-based indices) mapped to igniter / PWM servo / S.BUS hw. FSD/Cansat fire through effectors, not raw IGN calls.
+- **Effector_driver**: effector IDs are **physical outputs** (`effector_ids.h`): `EFFECTOR_IGN_1..4` → `IGN_set(n-1)`, `EFFECTOR_SERVO_1..4` → `Servo_driveSinglePWM(n)`, `EFFECTOR_SBUS_1..8` → `SBUS_setChannel(n-1)`; `Effector_isAvailable()` per board (`IGN_NUM`, `BOARD_SERVO_PWM_NUM`, `UART_EXT_*`). Type defaults (igniter: 1/0, arming, 100 ms pulse; servo: 100/0, arming, stays on), changed with `Effector_configure()`. **Flight events** (`EFFECTOR_EVENT_LIFTOFF, BURNOUT_1, IGNITION_2, BURNOUT_2, APOGEE, DROGUE_DEPLOY, MAIN_DEPLOY, LANDING` from FSD; `CANSAT_BATCH_1..4` from Cansat_driver): up to 8 actions each (activate / deactivate / set value, per-action delay 0–60 s in 10 ms steps), **no actions by default** — every binding is made in `main.c` (effector task, after `Effector_init()`) with `Effector_bindEvent(event, effector, delay_ms, act, value)` (appends, max 8, runs in bind order; `Effector_eventClear()` removes; `Effector_eventReset()` undoes an event: deactivates its bound outputs and cancels its pending actions). Current bindings: IGNITION_2→IGN3, DROGUE_DEPLOY→IGN1, MAIN_DEPLOY→IGN2 (IGN3 bind is rejected on PTR-micro: 2 igniters), CANSAT_BATCH_n→SBUS_(n+1) (under `CFG_CANSAT_ROCKET`). `Effector_eventTrigger()` runs no-delay actions in the caller; delayed ones run from `Effector_srv()` (≤20 ms late); re-trigger keeps a pending action's due time; arming checked when an action runs; disarming cancels pending actions. FSD never names an effector: `FSD_triggerTransitionEvents()` maps state transitions to events at the end of `FSD_detect()` (drogue failure → DROGUE_DEPLOY again + MAIN_DEPLOY). Shared state is guarded by a `portMUX` spinlock (main task core 1 + effector task core 0); no driver calls or logging inside it.
 - **IGN_driver**, **Servo_driver** (MCPWM), **SBUS_driver**, **Analog_driver** (ADC oneshot), **LED_driver** (WS2812 + buzzer).
-- **Cansat_driver**: CanSat-release logic, compiled in when `CFG_CANSAT_ROCKET` — which is currently **defined in CONFIG.h** (on by default). `CANSAT_BATCH_COUNT` (4) batches on S.BUS ch 1–4 (`EFFECTOR_CANSAT_1..4`), 0.5 s apart, last one 1 s before apogee estimated as `ascent_rate/g`; runs only after BOOST. Armed/disarmed by `Cansat_updateArm()` in the main task, following FSD arming (manual or auto). When FSD enters FREEFALL, any batch not yet open is released at once (one loop before the drogue fires). Adding a batch needs a `CANSAT_DEPLOY_BATCHn` state (static_asserts check this) and an effector ID.
+- **Cansat_driver**: CanSat-release logic, compiled in when `CFG_CANSAT_ROCKET` — which is currently **defined in CONFIG.h** (on by default). `CANSAT_BATCH_COUNT` (4) batches, each released by triggering `EFFECTOR_EVENT_CANSAT_BATCH_n` (manual close = `Effector_eventReset`); Cansat names no outputs. `main.c` binds them to `EFFECTOR_SBUS_2..5` (S.BUS driver indices 1–4, temporary until the S.BUS rework; configured with `ignore_arm`, stays open). Batches 0.5 s apart, last one 1 s before apogee estimated as `ascent_rate/g`; runs only after BOOST. Armed/disarmed by `Cansat_updateArm()` in the main task, following FSD arming (manual or auto). When FSD enters FREEFALL, any batch not yet open is released at once (one loop before the drogue fires). Adding a batch needs a `CANSAT_DEPLOY_BATCHn` state (static_asserts check this) and an `EFFECTOR_EVENT_CANSAT_BATCH_n` event (static_assert checks this) bound in `main.c`.
 - **DataManager**: builds `DataPackage_t` (flash log, packed), `kppacket_t` RF telemetry and tracker packets.
 - **PTR_DataPacket**: LoRa frame format (`kppacket_header_t`, `msg_type_e`, payload structs), sender/target IDs, encryption. Only `encryption.c` (XXTEA-keystream based) is compiled; `encryption_chacha.c` is not in CMakeLists.
 - **LORA_driver** (SX1262 via vendor **SX126x_driver**) + **TMTC** (queue + LBT TX, RX dispatch, separate telemetry vs tracker frequency/modulation via `lora_phy_t`).
@@ -102,6 +103,8 @@ buffer (`DA_MAIN_QUEUE_SIZE 100`) between main and storage. Main-loop functions 
 8. API style: `esp_err_t Module_verbNoun(...)`, module prefix = component name (`DM_`, `FSD_`, `SysMgr_`, `TMTC_`, `GPS_`), `static const char *TAG`, `ESP_LOG*`. New component = new dir with `idf_component_register(... INCLUDE_DIRS "include" PRIV_REQUIRES ...)`.
 9. Formatting: `.clang-format` exists (LLVM-based, 120 cols, 4-space indent) but most existing code uses **tabs**. Match the surrounding file; don't reformat whole files in feature changes.
 10. Comments are mostly English with occasional Polish. Keep README.md (boards table, component list, CI section) in sync when adding boards or components.
+11. **S.BUS frames are never transmitted**: `SBUS_update()` exists but nothing calls it, so `SBUS_setChannel()` only changes memory (S.BUS rework pending: closed positions before the first frame, send right after release commands).
+12. The web `ign_set` test command calls `IGN_set()` directly — it bypasses Effector_driver, events and arming (kept on purpose for now).
 
 ## Branches
 `main` (protected, PRs from `main_experimental`), feature branches e.g. `LORA_encryption`, `gnss-ublox-ubx`, `log_format_rework`, `sensors_selfcheck`. Firmware release tags: `firmware_v*`.
