@@ -40,10 +40,15 @@ esp_err_t Cansat_init(AHRS_t * ahrs);
 
 /**
  * @brief Runs one step of the deployment state machine. Call at main loop rate.
+ *        If freefall_detected is true while the sequence is armed or still running,
+ *        every batch not yet open is released at once and the state goes to DEPLOYED.
+ *        This makes sure all cansats are commanded out before the drogue, which FSD
+ *        fires on the main loop iteration after it enters FLIGHTSTATE_FREEFALL.
  * @param[in] time_ms Current system time in milliseconds.
+ * @param[in] freefall_detected true when FSD_getState() >= FLIGHTSTATE_FREEFALL.
  * @return ESP_OK on success, ESP_FAIL if Cansat_init() has not been called.
  */
-esp_err_t Cansat_fsd(uint64_t time_ms);
+esp_err_t Cansat_fsd(uint64_t time_ms, bool freefall_detected);
 
 /**
  * @brief Enters CANSAT_ARMED. Does not change effector positions or batch open state.

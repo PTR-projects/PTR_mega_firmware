@@ -29,6 +29,7 @@ static void CansatState_DEPLOYED     (uint64_t time_ms, Cansat_t * cs, AHRS_t * 
 static void CansatState_MANUAL       (uint64_t time_ms, Cansat_t * cs, AHRS_t * ahrs);
 
 static void Cansat_deployBatch(uint8_t batch);
+static void Cansat_releaseRemaining(void);
 static void Cansat_closeBatch (uint8_t batch);
 static effector_id_t Cansat_batchEffector(uint8_t batch);
 
@@ -130,7 +131,7 @@ void Cansat_forceClose(uint8_t batch){
     Cansat_closeBatch(batch);
 }
 
-esp_err_t Cansat_fsd(uint64_t time_ms){
+esp_err_t Cansat_fsd(uint64_t time_ms, bool freefall_detected){
     if(AHRS_ptr == NULL){
         ESP_LOGE(TAG, "Cansat_fsd called before init");
         return ESP_FAIL;
@@ -138,6 +139,17 @@ esp_err_t Cansat_fsd(uint64_t time_ms){
 
     Cansat_t * cs   = &cansat_d;
     AHRS_t   * ahrs = AHRS_ptr;
+
+    // Free fall detected: FSD fires the drogue on the next iteration.
+    // Release whatever is left now so no cansat stays inside behind the parachute.
+    // Covers a sequence still running and one armed but never started
+    // (e.g. early free-fall detection or a late time-to-apogee estimate).
+    // MANUAL, IDLE and DEPLOYED are left alone.
+    if(freefall_detected
+            && ((cansat_d.state == CANSAT_ARMED)
+                || ((cansat_d.state >= CANSAT_DEPLOY_BATCH1) && (cansat_d.state <= CANSAT_DEPLOY_BATCH4)))){
+        Cansat_releaseRemaining();
+    }
 
     switch(cansat_d.state){
     case CANSAT_IDLE:
@@ -363,6 +375,30 @@ static void Cansat_deployBatch(uint8_t batch){
         return;
     }
     ESP_LOGI(TAG, "Deploying batch %u", batch);
+}
+
+static void Cansat_releaseRemaining(void){
+    uint8_t remaining = 0;
+    for(uint8_t i = 0; i < CANSAT_BATCH_COUNT; i++){
+        if(!cansat_d.batch_open[i]){
+            remaining++;
+        }
+    }
+
+    if(remaining > 0){
+        ESP_LOGW(TAG, "Free fall detected with %u batch(es) not deployed - releasing them now",
+                 remaining);
+        for(uint8_t batch = 1; batch <= CANSAT_BATCH_COUNT; batch++){
+            if(!cansat_d.batch_open[batch - 1]){
+                cansat_d.batch_open[batch - 1] = true;
+                Cansat_deployBatch(batch);
+            }
+        }
+    }
+
+    cansat_d.batches_deployed = CANSAT_BATCH_COUNT;
+    cansat_d.state            = CANSAT_DEPLOYED;
+    cansat_d.state_ready      = false;
 }
 
 static void Cansat_closeBatch(uint8_t batch){

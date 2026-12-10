@@ -109,8 +109,10 @@ void IRAM_ATTR task_kpptr_main(void *pvParameter){
 #ifdef CFG_CANSAT_ROCKET
 		// Cansat sequence is armed whenever FSD is armed (manual or auto arming)
 		Cansat_updateArm(FSD_checkArmed() == ARMED);
+		// Must run after FSD_detect(): on entering FREEFALL the remaining batches are
+		// released here, one iteration before FSD fires the drogue
 		if(FSD_getState() > FLIGHTSTATE_BOOST)
-			Cansat_fsd(time_us/1000);
+			Cansat_fsd(time_us/1000, FSD_getState() >= FLIGHTSTATE_FREEFALL);
 #endif
 
 		Sensors_t     *sensors   = Sensors_get ();
