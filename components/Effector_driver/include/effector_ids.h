@@ -9,11 +9,12 @@
 typedef enum {
     EFFECTOR_DROGUE     = 0,
     EFFECTOR_MAIN       = 1,
-    EFFECTOR_CANSAT_1   = 2,
-    EFFECTOR_CANSAT_2   = 3,
-    EFFECTOR_CANSAT_3   = 4,
-    EFFECTOR_STAGE1_IGN = 5,
-    EFFECTOR_STAGE2_IGN = 6,
-    EFFECTOR_MOV        = 7,
-    EFFECTOR_MFV        = 8
+    EFFECTOR_STAGE1_IGN = 2,
+    EFFECTOR_STAGE2_IGN = 3,
+    EFFECTOR_MOV        = 4,
+    EFFECTOR_MFV        = 5,
+	EFFECTOR_CANSAT_1   = 6,
+    EFFECTOR_CANSAT_2   = 7,
+    EFFECTOR_CANSAT_3   = 8,
+	EFFECTOR_CANSAT_4   = 9
 } effector_id_t;

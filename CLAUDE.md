@@ -1,0 +1,107 @@
+# CLAUDE.md — KPPTR flight computer firmware
+
+Context for AI assistants working in this repo. Read this before changing code.
+
+## What this is
+Firmware for the KPPTR on-board computer for amateur rockets and high-altitude balloons
+(PTR). C on **ESP-IDF via PlatformIO**, FreeRTOS, ESP32-S3 (and one ESP32-C3 board).
+Hardware lives in a separate repo: PTR-projects/PTR_tracker_hardware.
+
+Features: up to 4 igniter channels with continuity sensing, dual IMU + high-g accel + magnetometer,
+barometer, GNSS, 100 Hz logging to flash, flight-state detection (drogue/main/2nd stage), LoRa
+telemetry + tracker beacons (encrypted), WiFi AP with web UI, servos / S.BUS, CanSat-rocket mode.
+
+## Build, flash, test
+PlatformIO is the real build system (CI uses `platformio==6.2.0`, `espressif32 @ 6.12.0`, which is
+**ESP-IDF 5.5** — the sdkconfig headers say so and `main` requires `esp_driver_mcpwm`).
+
+```bash
+pio run -e PTR_mega_v1_0                 # build one board
+pio run -e PTR_mega_v1_0 -t upload       # flash app
+pio run -e PTR_mega_v1_0 -t uploadfs     # flash web UI SPIFFS image (see warning below)
+pio device monitor -b 115200
+pio check -e PTR_mega_v1_0               # cppcheck exactly as CI runs it
+make -C components/GNSS_driver/host_test run   # only host unit test (UBX parser, gcc + ASan/UBSan)
+```
+`app_main` sleeps 5 s before init so a serial monitor can attach.
+
+### Board environments (`platformio.ini`)
+| env | define → header in `components/BOARD_cfg/include/boards/` | MCU | flash / partitions |
+|---|---|---|---|
+| PTR_mega_v0_1 | CONFIG_BOARD_PTR_MEGA_VER_0_REV_1 → board_ptr_mega_ver_0_rev_1.h | S3 | 8 MB, ext. SPI NOR for logs |
+| PTR_mega_v1_0 | CONFIG_BOARD_PTR_MEGA_VER_1_REV_0 → board_ptr_mega_ver_1_rev_0.h | S3 | 32 MB |
+| PTR_mini_v0_1 | **CONFIG_BOARD_ARECORDER_VER_3_REV_0** → board_arecorder_ver_3_rev_0.h (note name mismatch; has SD card) | S3 | 32 MB |
+| PTR_mini_v1_0 | CONFIG_BOARD_PTR_MINI_VER_1_REV_0 → board_ptr_mini_ver_1_rev_0.h | S3 | 32 MB |
+| PTR_micro_v0_1 | CONFIG_BOARD_PTR_MICRO_VER_0_REV_1 → board_ptr_micro_ver_0_rev_1.h | **C3, single core, FreeRTOS 100 Hz** | 4 MB |
+| native | host Unity tests (no suites in `test/` yet) | – | – |
+
+Each env has its own committed `sdkconfig.<env>`. All builds also define `CI_BUILD`, `TARGET_ESP`,
+`VERSION_TAG` (from env var `VERSION_TAG`; CI sets it to `git describe --tags --always`).
+A **change must build on all 5 envs** — they differ in sensors, pin sets, IGN count, LED layout, core count.
+
+### CI (`.github/workflows/`)
+`main.yml` "Firmware CI": build matrix (5 envs) + `pio test -e native` (skipped if no `test/test_*`) +
+`pio check` (cppcheck `--enable=warning,performance,portability --error-exitcode=1 --inline-suppr`,
+so any cppcheck warning fails CI; use `// cppcheck-suppress <id>` sparingly). Required check: job `CI`.
+`release.yml`: tag `firmware_v*` → runs CI → publishes GitHub Release with bin/elf per board.
+`.gitlab-ci.yml` is a leftover GitLab SAST template.
+
+## Layout
+```
+main/main.c            all FreeRTOS tasks + app_main (the system wiring lives here)
+components/<Name>/     one ESP-IDF component each: <Name>.c, include/<Name>.h, CMakeLists.txt
+components/CONFIG/include/CONFIG.h      global tunables (loop rate, LoRa SF/BW/periods, CFG_CANSAT_ROCKET)
+components/BOARD_cfg/include/BOARD_cfg.h  global constants + board header selection
+partitions-{4,8,16,32}mb.csv           nvs | phy | factory app 1.5 MB | www (SPIFFS) | storage (raw logs)
+tools/log-web-viewer/  standalone HTML viewer for ESP-IDF serial logs
+tools/flight-log-viewer/flight-log-viewer.zip  (untracked)
+```
+
+## Runtime architecture (main/main.c)
+`app_main`: NVS → `Web_storageInit` (mount SPIFFS `www`) → `Preferences_init` → WiFi AP → SysMgr →
+`Web_init` → `SPI_init` → `DM_init` → queues → tasks. Every task loops on init until `ESP_OK`,
+reporting `SysMgr_checkout(<component>, check_fail/ready)`.
+
+| task | core | prio (MAX-n) | period | job |
+|---|---|---|---|---|
+| main | 1 (0 on C3) | -1 | 100 Hz (`CONFIG_MAIN_LOOP_FREQUENCY`) | GPS + Sensors → AHRS → FSD → Cansat; pack `DataPackage_t` into DataManager ring buffer; LoRa telemetry every 2 s, tracker offset 500 ms; web live data 1 Hz |
+| effector | 0 | -2 | 20 ms | IGN/Servo/SBUS init, `Effector_register(...)`, `Effector_srv()` |
+| storage | 0 | -3 | ≥2 ticks | drains ring buffer to SimpleFS **only while BOOST ≤ state < SHUTDOWN**; on SHUTDOWN exports to SD (if `SD_ENABLED`) then erases |
+| telemetry | 0 | -4 | tight loop | `LORA_init`, `TMTC_process()` (RX dispatch + TX with listen-before-talk) |
+| sysmgr | 0 | -10 | 10 Hz | health aggregation → status/arm LEDs, web status, **auto-arming** (Preferences, 30–300 s after all-ready), buzzer on state change |
+| utils | 0 | -13 | 10 ms | LEDs/buzzer, pushes live data to web, GNSS checkout |
+| analog | 0 | -20 | 100 ms | Vbat + igniter continuity ADC → queue to main, IGN/BAT LEDs |
+
+Inter-task: `queue_AnalogToMain`, `queue_MainToWeb` (length 1, overwrite), DataManager pointer ring
+buffer (`DA_MAIN_QUEUE_SIZE 100`) between main and storage. Main-loop functions are `IRAM_ATTR`.
+
+## Components cheat-sheet
+- **Sensors** aggregates drivers: LSM6DSO32 (IMU, ×N), LIS331 (high-g), MMC5983MA (mag), MS5607 or BMP581 (baro). Counts/CS pins come from board header (`*_COUNT`, `SPI_SLAVE_*_PINS`). Shared bus via **SPI_driver** (see `EXTRA_CS.md`).
+- **GNSS_driver**: NMEA + u-blox UBX (`ubx_parser.c` is host-testable, keep it IDF-free).
+- **AHRS_driver**: quaternion attitude + Kalman altitude/ascent (`KF_AltitudeAscent.c`).
+- **FlightStateDetector**: `flightstate_t` STARTUP → PREFLIGHT → BOOST → (2nd stage states) → FREEFLIGHT → FREEFALL → DRAGCHUTE_FALL → MAINSHUTE_FALL → LANDING … SHUTDOWN. Enum **order matters** (code compares with `<`/`>=`). Settings from Preferences (main/drogue alt, rail height, tilt, staging).
+- **Effector_driver**: logical effectors (`effector_ids.h`, contiguous zero-based indices) mapped to igniter / PWM servo / S.BUS hw. FSD/Cansat fire through effectors, not raw IGN calls.
+- **IGN_driver**, **Servo_driver** (MCPWM), **SBUS_driver**, **Analog_driver** (ADC oneshot), **LED_driver** (WS2812 + buzzer).
+- **Cansat_driver**: CanSat-release logic, compiled in when `CFG_CANSAT_ROCKET` — which is currently **defined in CONFIG.h** (on by default). `CANSAT_BATCH_COUNT` (4) batches on S.BUS ch 1–4 (`EFFECTOR_CANSAT_1..4`), 0.5 s apart, last one 1 s before apogee estimated as `ascent_rate/g`; runs only after BOOST. Armed/disarmed by `Cansat_updateArm()` in the main task, following FSD arming (manual or auto). When FSD enters FREEFALL, any batch not yet open is released at once (one loop before the drogue fires). Adding a batch needs a `CANSAT_DEPLOY_BATCHn` state (static_asserts check this) and an effector ID.
+- **DataManager**: builds `DataPackage_t` (flash log, packed), `kppacket_t` RF telemetry and tracker packets.
+- **PTR_DataPacket**: LoRa frame format (`kppacket_header_t`, `msg_type_e`, payload structs), sender/target IDs, encryption. Only `encryption.c` (XXTEA-keystream based) is compiled; `encryption_chacha.c` is not in CMakeLists.
+- **LORA_driver** (SX1262 via vendor **SX126x_driver**) + **TMTC** (queue + LBT TX, RX dispatch, separate telemetry vs tracker frequency/modulation via `lora_phy_t`).
+- **Storage_driver** → **SimpleFS_driver** (append-only 128 B packets with CRC16 on `storage` partition or **SPIFLASH_driver** ext NOR when `SFS_USE_SPI_FLASH`) ; **SD_driver** for boards with SD.
+- **Preferences**: config stored as text at `/www/preferences.txt` on the SPIFFS partition; LoRa key = first 8 bytes of SHA-256 of a ≥8-char password (ground station uses same rule), else factory key 12345.
+- **SysMgr**: component checkout table (`sysmgr_checkout_component_t`) + arm state. Adding a task ⇒ add a checkout entry and update `table[9]` size and `Web_status_updateSysMgr`.
+- **Wifi_driver** / **Web_driver**: AP (`CONFIG_ESP_WIFI_SSID` per board, password `MeteorPTR`, http://192.168.4.1). HTTP endpoints: `/` `/status` `/live` `/pref` (GET), `/cmd` `/config` (POST JSON), `/upload/*`, `/delete/*`, `/*` file download incl. `meas.bin` (flight log stream). `/cmd` commands: `ign_set`, `config_default`, `arm`, `disarm` (master key `CONFIG_KPPTR_MASTERKEY` = 2137).
+
+## Rules / gotchas
+1. **Web UI sources:** edit `components/Web_driver/www_uncompressed/`. `www/` is **generated** by `helpers/minify_www.py`, run automatically at CMake configure time; never hand-edit `www/`.
+2. **`uploadfs` rewrites the `www` SPIFFS partition, which also holds `preferences.txt`** → device config resets to defaults.
+3. **`DataPackage_t` is a binary log format.** Any change must be mirrored in `parseDataPackageCsvLine()` in `www_uncompressed/scripts.js` (offsets, packed, little-endian) and in any ground-side parser; SimpleFS packet = 128 B (6 B header + 122 B payload + CRC16 at 126).
+4. **RF packet structs (`PTR_DataPacket.h`) are a wire protocol shared with the ground station** — keep packed layouts, units and scaling (`_100`, `_10`, 1e-7 deg) stable; bump `msg_ver` or add a new `msg_type` instead of silently changing.
+5. **Board-specific code is gated by macros from the board header** (`#if defined(RF_BUSY_PIN) && defined(RF_RST_PIN) && defined(SPI_SLAVE_SX1262_PIN)`, `GNSS_UART`, `BOARD_SERVO_PWM_NUM`, `SD_ENABLED`, `LED_POS_* = -1` for absent LEDs). New features must compile out cleanly on boards without the hardware. New board ⇒ copy `board_template.h`, add to `BOARD_cfg.h` chain, env in `platformio.ini`, sdkconfig, CI matrices in both workflow files.
+6. Safety-critical paths: arming, igniter/effector firing, FSD transitions. Don't change thresholds, timings or arming logic incidentally; call it out explicitly in the PR.
+7. Main loop is 100 Hz hard real-time on core 1: no blocking calls, logging spam, or heap allocation there. Raising rate >100 Hz needs MS5607 oversampling changes (see CONFIG.h).
+8. API style: `esp_err_t Module_verbNoun(...)`, module prefix = component name (`DM_`, `FSD_`, `SysMgr_`, `TMTC_`, `GPS_`), `static const char *TAG`, `ESP_LOG*`. New component = new dir with `idf_component_register(... INCLUDE_DIRS "include" PRIV_REQUIRES ...)`.
+9. Formatting: `.clang-format` exists (LLVM-based, 120 cols, 4-space indent) but most existing code uses **tabs**. Match the surrounding file; don't reformat whole files in feature changes.
+10. Comments are mostly English with occasional Polish. Keep README.md (boards table, component list, CI section) in sync when adding boards or components.
+
+## Branches
+`main` (protected, PRs from `main_experimental`), feature branches e.g. `LORA_encryption`, `gnss-ublox-ubx`, `log_format_rework`, `sensors_selfcheck`. Firmware release tags: `firmware_v*`.

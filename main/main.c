@@ -64,8 +64,7 @@ void IRAM_ATTR task_kpptr_main(void *pvParameter){
 	TickType_t 		     xLastWakeTime = 0;
 	TickType_t 		     prevTickCountWeb = 0;
 	TickType_t           prevTelemetry = 0;
-	TickType_t           prevTracker = 0;
-	bool                 tracker_started = false;
+	TickType_t           nextTracker = 0;
 	DataPackage_t *      DataPackage_ptr = NULL;
 	DataPackage_t        DataPackage_d;
 	kppacket_t 		     DataPackageRF_d;
@@ -108,8 +107,12 @@ void IRAM_ATTR task_kpptr_main(void *pvParameter){
 		FSD_detect(time_us/1000);
 
 #ifdef CFG_CANSAT_ROCKET
+		// Cansat sequence is armed whenever FSD is armed (manual or auto arming)
+		Cansat_updateArm(FSD_checkArmed() == ARMED);
+		// Must run after FSD_detect(): on entering FREEFALL the remaining batches are
+		// released here, one iteration before FSD fires the drogue
 		if(FSD_getState() > FLIGHTSTATE_BOOST)
-			Cansat_fsd(time_us/1000);
+			Cansat_fsd(time_us/1000, FSD_getState() >= FLIGHTSTATE_FREEFALL);
 #endif
 
 		Sensors_t     *sensors   = Sensors_get ();
@@ -136,42 +139,20 @@ void IRAM_ATTR task_kpptr_main(void *pvParameter){
 		}
 
 #if defined (RF_BUSY_PIN) && defined (RF_RST_PIN) && defined (SPI_SLAVE_SX1262_PIN)
-	{
-		Preferences_data_t pref;
-		lora_phy_t telemetry_phy;
-		lora_phy_t tracker_phy;
-		kppacket_t tracker_pkt;
-
-		telemetry_phy.freq_hz = 433125000UL;
-		telemetry_phy.sf = CONFIG_LORA_TLM_SF;
-		telemetry_phy.bw_khz = CONFIG_LORA_TLM_BW;
-		tracker_phy.freq_hz = 434250000UL;
-		tracker_phy.sf = CONFIG_LORA_TRK_SF;
-		tracker_phy.bw_khz = CONFIG_LORA_TRK_BW;
-		if(Preferences_get(&pref) == ESP_OK){
-			telemetry_phy.freq_hz = (uint32_t)pref.lora_freq_khz * 1000UL;
-			tracker_phy.freq_hz = (uint32_t)pref.lora_tracker_freq_khz * 1000UL;
-		}
-
 		if(prevTelemetry == 0 || (xLastWakeTime - prevTelemetry) >= pdMS_TO_TICKS(CONFIG_LORA_TLM_PERIOD_MS)){
 			prevTelemetry = xLastWakeTime;
 			DM_collectRF(&DataPackageRF_d, time_us, sensors, &gps_d, ahrs, fsd_state, NULL, &Analog_meas);
-			TMTC_send(&DataPackageRF_d, &telemetry_phy, &telemetry_phy);
+			TMTC_sendTelemetry(&DataPackageRF_d);
+			if(nextTracker == 0)
+				nextTracker = xLastWakeTime + pdMS_TO_TICKS(CONFIG_LORA_TRK_OFFSET_MS);
 		}
 
-		if(!tracker_started){
-			if(prevTelemetry != 0 && (xLastWakeTime - prevTelemetry) >= pdMS_TO_TICKS(CONFIG_LORA_TRK_OFFSET_MS)){
-				tracker_started = true;
-				prevTracker = xLastWakeTime;
-				DM_collectTracker(&tracker_pkt, time_us, &gps_d, &Analog_meas);
-				TMTC_send(&tracker_pkt, &tracker_phy, &telemetry_phy);
-			}
-		} else if((xLastWakeTime - prevTracker) >= pdMS_TO_TICKS(CONFIG_LORA_TRK_PERIOD_MS)){
-			prevTracker = xLastWakeTime;
+		if(nextTracker != 0 && (int32_t)(xLastWakeTime - nextTracker) >= 0){
+			nextTracker = xLastWakeTime + pdMS_TO_TICKS(CONFIG_LORA_TRK_PERIOD_MS);
+			kppacket_t tracker_pkt;
 			DM_collectTracker(&tracker_pkt, time_us, &gps_d, &Analog_meas);
-			TMTC_send(&tracker_pkt, &tracker_phy, &telemetry_phy);
+			TMTC_sendTracker(&tracker_pkt);
 		}
-	}
 #endif
 
 		//Send data to Web every 1000ms
@@ -395,6 +376,7 @@ void task_kpptr_effector(void *pvParameter){
 	Effector_register(EFFECTOR_CANSAT_1, EFFECTOR_TYPE_SERVO_SBUS, (effector_hw_t){.servo_sbus.channel = 1}, 100, 0, true, 0);
 	Effector_register(EFFECTOR_CANSAT_2, EFFECTOR_TYPE_SERVO_SBUS, (effector_hw_t){.servo_sbus.channel = 2}, 100, 0, true, 0);
 	Effector_register(EFFECTOR_CANSAT_3, EFFECTOR_TYPE_SERVO_SBUS, (effector_hw_t){.servo_sbus.channel = 3}, 100, 0, true, 0);
+	Effector_register(EFFECTOR_CANSAT_4, EFFECTOR_TYPE_SERVO_SBUS, (effector_hw_t){.servo_sbus.channel = 4}, 100, 0, true, 0);
 #endif
 
 	ESP_LOGI(TAG, "Task Effetor - ready!");
@@ -543,9 +525,6 @@ void task_kpptr_sysmgr(void *pvParameter){
 				}
 				if((esp_timer_get_time() - ready_to_arm_time) > auto_arming_time && auto_arming == true){
 					FSD_arming();
-#ifdef CFG_CANSAT_ROCKET
-					Cansat_arm();
-#endif
 					ready_to_arm_time_passed = 1;
 				}
 			}
