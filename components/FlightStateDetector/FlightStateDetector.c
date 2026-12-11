@@ -31,6 +31,7 @@ static void FlightState_MAINSHUTE_FALL			(uint64_t time_ms, FlightState_t * curr
 static void FlightState_RECOVERY_FAILURE		(uint64_t time_ms, FlightState_t * currentState, AHRS_t * ahrs);
 static void FlightState_LANDING					(uint64_t time_ms, FlightState_t * currentState, AHRS_t * ahrs);
 static void FlightState_SHUTDOWN				(uint64_t time_ms, FlightState_t * currentState, AHRS_t * ahrs);
+static void FSD_triggerTransitionEvents		(flightstate_t prev_state, flightstate_t new_state);
 
 //----- Private variables ----------
 static FlightState_t flightState_d;
@@ -104,6 +105,7 @@ esp_err_t IRAM_ATTR FSD_detect(uint64_t time_ms){
 
 	FlightState_t * currentState = &flightState_d;
 	AHRS_t * 		ahrs 		 = AHRS_ptr;
+	flightstate_t	prev_state	 = flightState_d.state;
 
 	switch(flightState_d.state){
 	case FLIGHTSTATE_STARTUP:
@@ -167,7 +169,63 @@ esp_err_t IRAM_ATTR FSD_detect(uint64_t time_ms){
 		FSD_disarming();
 	}
 
+	// Flight events (Effector_driver) for the transition made in this step.
+	// Same main loop iteration in which the state handler changed the state.
+	if(flightState_d.state != prev_state){
+		FSD_triggerTransitionEvents(prev_state, flightState_d.state);
+	}
+
 	return ESP_OK;
+}
+
+/**
+ * @brief Maps a flight state transition to flight events.
+ *        What each event does is bound with Effector_bindEvent() in main.c.
+ */
+static void FSD_triggerTransitionEvents(flightstate_t prev_state, flightstate_t new_state){
+	switch(new_state){
+	case FLIGHTSTATE_BOOST:
+		Effector_eventTrigger(EFFECTOR_EVENT_LIFTOFF);
+		break;
+
+	case FLIGHTSTATE_SECOND_STAGE_DELAY:
+		Effector_eventTrigger(EFFECTOR_EVENT_BURNOUT_1);
+		break;
+
+	case FLIGHTSTATE_SECOND_STAGE_IGNITION:
+		Effector_eventTrigger(EFFECTOR_EVENT_IGNITION_2);
+		break;
+
+	case FLIGHTSTATE_FREEFLIGHT:
+		// Not after a failed second stage ignition (SECOND_STAGE_IGNITION -> FREEFLIGHT)
+		if(prev_state == FLIGHTSTATE_SECOND_STAGE_BOOST){
+			Effector_eventTrigger(EFFECTOR_EVENT_BURNOUT_2);
+		}
+		break;
+
+	case FLIGHTSTATE_FREEFALL:
+		Effector_eventTrigger(EFFECTOR_EVENT_APOGEE);
+		break;
+
+	case FLIGHTSTATE_DRAGCHUTE_FALL:
+		Effector_eventTrigger(EFFECTOR_EVENT_DROGUE_DEPLOY);
+		break;
+
+	case FLIGHTSTATE_MAINSHUTE_FALL:
+		if(prev_state == FLIGHTSTATE_DRAGCHUTE_FAILURE){
+			// Drogue failure: fire the drogue event again together with the main
+			Effector_eventTrigger(EFFECTOR_EVENT_DROGUE_DEPLOY);
+		}
+		Effector_eventTrigger(EFFECTOR_EVENT_MAIN_DEPLOY);
+		break;
+
+	case FLIGHTSTATE_LANDING:
+		Effector_eventTrigger(EFFECTOR_EVENT_LANDING);
+		break;
+
+	default:
+		break;
+	}
 }
 
 
@@ -252,8 +310,7 @@ static void IRAM_ATTR FlightState_SECOND_STAGE_DELAY(uint64_t time_ms, FlightSta
 	//State change conditions (second stage ignition)
 	else if(TIME_ELAPSED(stateChangeTime, time_ms, FSD_settings_d.staging_delay_ms) 
 			&& (ahrs->ascent_rate > 10.0f)) { 
-		Effector_activate(EFFECTOR_STAGE2_IGN);
-
+		// EFFECTOR_EVENT_IGNITION_2 fired by FSD_triggerTransitionEvents()
 		currentState->state = FLIGHTSTATE_SECOND_STAGE_IGNITION;
 		currentState->state_ready = false;
 	}
@@ -339,9 +396,7 @@ static void IRAM_ATTR FlightState_FREEFALL(uint64_t time_ms, FlightState_t * cur
 
 	//State change conditions
 	if (/*(TIME_ELAPSED(stateChangeTime, time_ms, 100))*/ 1) {
-
-		Effector_activate(EFFECTOR_DROGUE);
-
+		// EFFECTOR_EVENT_DROGUE_DEPLOY fired by FSD_triggerTransitionEvents()
 		currentState->state = FLIGHTSTATE_DRAGCHUTE_FALL;
 		currentState->state_ready = false;
 	}
@@ -359,9 +414,7 @@ static void IRAM_ATTR FlightState_DRAGCHUTE_FALL(uint64_t time_ms, FlightState_t
 
 	//State change conditions
 	if ((TIME_ELAPSED(stateChangeTime, time_ms, 100) && (ahrs->altitudeP <= FSD_settings_d.main_alt))) {
-
-		Effector_activate(EFFECTOR_MAIN);
-
+		// EFFECTOR_EVENT_MAIN_DEPLOY fired by FSD_triggerTransitionEvents()
 		currentState->state = FLIGHTSTATE_MAINSHUTE_FALL;
 		currentState->state_ready = false;
 	}
@@ -383,10 +436,7 @@ static void IRAM_ATTR FlightState_DRAGCHUTE_FAILURE(uint64_t time_ms, FlightStat
 
 	//State change conditions
 	if(TIME_ELAPSED(stateChangeTime, time_ms, 100)){
-
-		Effector_activate(EFFECTOR_DROGUE);
-		Effector_activate(EFFECTOR_MAIN);
-
+		// EFFECTOR_EVENT_DROGUE_DEPLOY + EFFECTOR_EVENT_MAIN_DEPLOY fired by FSD_triggerTransitionEvents()
 		currentState->state = FLIGHTSTATE_MAINSHUTE_FALL;
 		currentState->state_ready = false;
 	}

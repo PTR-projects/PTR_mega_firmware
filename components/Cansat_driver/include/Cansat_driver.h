@@ -6,6 +6,8 @@
 #include "Packet_custom_cansat.h"
 
 #define CANSAT_BATCH_COUNT 4   /*!< Number of batches released by the automatic sequence. */
+/* Batch n is released by triggering EFFECTOR_EVENT_CANSAT_BATCH_n (Effector_driver).
+ * Which outputs that drives is bound in main.c with Effector_bindEvent(). */
 
 /**
  * @brief Enum representing the cansat deployment states.
@@ -80,14 +82,16 @@ void Cansat_enterManual();
 void Cansat_exitManual();
 
 /**
- * @brief Opens (deploys) the specified batch. Only executes when in CANSAT_MANUAL state.
+ * @brief Opens (deploys) the specified batch by triggering its event.
+ *        Only executes when in CANSAT_MANUAL state.
  *        Ignored when batch is outside 1–CANSAT_BATCH_COUNT.
  * @param[in] batch Batch number to open (1–CANSAT_BATCH_COUNT).
  */
 void Cansat_forceOpen(uint8_t batch);
 
 /**
- * @brief Closes the specified batch. Only executes when in CANSAT_MANUAL state.
+ * @brief Closes the specified batch: Effector_eventReset() of its event (deactivates the
+ *        outputs bound to it). Only executes when in CANSAT_MANUAL state.
  *        Ignored when batch is outside 1–CANSAT_BATCH_COUNT.
  * @param[in] batch Batch number to close (1–CANSAT_BATCH_COUNT).
  */

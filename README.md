@@ -52,7 +52,7 @@ Not every board has every feature. See [Supported boards](#supported-boards).
 
 **Flight logic and outputs**
 - **FlightStateDetector**: Detects flight phases (pre-flight, boost, second stage, apogee, drogue, main, landing) and handles arming.
-- **Effector_driver**: Maps logical effectors (drogue, main, second stage, CanSat release…) to igniters, PWM servos or S.BUS channels. IDs are in `effector_ids.h`.
+- **Effector_driver**: Drives the physical outputs (`EFFECTOR_IGN_1..4`, `EFFECTOR_SERVO_1..4`, `EFFECTOR_SBUS_1..8`) and runs **flight events** (liftoff, burnouts, second stage ignition, apogee, drogue, main, landing, CanSat batches 1–4). Events do nothing by default: `main.c` binds outputs to them with `Effector_bindEvent(event, effector, delay_ms, act, value)`, up to 8 per event, each with an optional delay.
 - **IGN_driver**: Drives igniter outputs.
 - **Servo_driver**: PWM servo outputs.
 - **SBUS_driver**: S.BUS output for servos or other compatible peripherals.
@@ -113,7 +113,7 @@ Add `--upload-port <port>` (e.g. `COM5`, `/dev/ttyUSB0`, `/dev/cu.usbmodem21401`
 ```bash
 pio check -e PTR_mega_v1_0                       # cppcheck, same settings as CI
 make -C components/GNSS_driver/host_test run     # UBX parser host tests (needs gcc)
-pio test -e native                               # PlatformIO host tests in test/test_* (none yet)
+pio test -e native                               # host unit tests in test/test_* (needs gcc)
 ```
 
 ## Hardware

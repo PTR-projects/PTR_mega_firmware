@@ -31,7 +31,7 @@ static void CansatState_MANUAL       (uint64_t time_ms, Cansat_t * cs, AHRS_t * 
 static void Cansat_deployBatch(uint8_t batch);
 static void Cansat_releaseRemaining(void);
 static void Cansat_closeBatch (uint8_t batch);
-static effector_id_t Cansat_batchEffector(uint8_t batch);
+static effector_event_t Cansat_batchEvent(uint8_t batch);
 
 // Deploy states must be contiguous, one per batch, so state <-> batch number maps by offset.
 _Static_assert(CANSAT_DEPLOY_BATCH1 + CANSAT_BATCH_COUNT - 1 == CANSAT_DEPLOY_BATCH4,
@@ -41,6 +41,10 @@ _Static_assert(CANSAT_DEPLOY_BATCH4 + 1 == CANSAT_DEPLOYED,
 
 //----- Private variables ----------
 static const char *TAG = "Cansat";
+
+// One contiguous event per batch: batch n -> EFFECTOR_EVENT_CANSAT_BATCH_1 + n - 1
+_Static_assert(EFFECTOR_EVENT_CANSAT_BATCH_1 + CANSAT_BATCH_COUNT - 1 == EFFECTOR_EVENT_CANSAT_BATCH_4,
+               "One EFFECTOR_EVENT_CANSAT_BATCH_n event per batch is required");
 
 static Cansat_t  cansat_d;
 static AHRS_t  * AHRS_ptr;
@@ -358,18 +362,15 @@ esp_err_t Cansat_parsePacket(const kppacket_payload_cansat_t *pkt) {
 
 //----- Deployment functions ----------
 
-static effector_id_t Cansat_batchEffector(uint8_t batch){
-    switch(batch){
-    case 1: return EFFECTOR_CANSAT_1;
-    case 2: return EFFECTOR_CANSAT_2;
-    case 3: return EFFECTOR_CANSAT_3;
-    case 4: return EFFECTOR_CANSAT_4;
-    default: return EFFECTOR_MAX_COUNT;
+static effector_event_t Cansat_batchEvent(uint8_t batch){
+    if(batch < 1 || batch > CANSAT_BATCH_COUNT){
+        return EFFECTOR_EVENT_COUNT;   // rejected by Effector_eventTrigger()/eventReset()
     }
+    return (effector_event_t)(EFFECTOR_EVENT_CANSAT_BATCH_1 + batch - 1);
 }
 
 static void Cansat_deployBatch(uint8_t batch){
-    esp_err_t err = Effector_activate(Cansat_batchEffector(batch));
+    esp_err_t err = Effector_eventTrigger(Cansat_batchEvent(batch));
     if(err != ESP_OK){
         ESP_LOGE(TAG, "Deploy batch %u failed: %s", batch, esp_err_to_name(err));
         return;
@@ -402,7 +403,7 @@ static void Cansat_releaseRemaining(void){
 }
 
 static void Cansat_closeBatch(uint8_t batch){
-    esp_err_t err = Effector_deactivate(Cansat_batchEffector(batch));
+    esp_err_t err = Effector_eventReset(Cansat_batchEvent(batch));
     if(err != ESP_OK){
         ESP_LOGE(TAG, "Close batch %u failed: %s", batch, esp_err_to_name(err));
         return;
