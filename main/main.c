@@ -29,6 +29,7 @@
 #include "Web_driver.h"
 #include "Preferences.h"
 #include "DataManager.h"
+#include "LogSchema.h"
 #include "PTR_DataPacket.h"
 #include "SysMgr.h"
 #include "Servo_driver.h"
@@ -246,6 +247,18 @@ void task_kpptr_storage(void *pvParameter){
 		// Skip if we are not flying yet
 		if((FSD_getState() < FLIGHTSTATE_BOOST) || (FSD_getState() >= FLIGHTSTATE_SHUTDOWN)){
 				continue;
+		}
+
+		/* One schema frame per loop, before any sample. */
+		{
+			uint8_t header[LOG_SCHEMA_MAX_PAYLOAD];
+			esp_err_t schema = LogSchema_generate(header, sizeof(header));
+			if(schema != ESP_ERR_NOT_FOUND){
+				if(schema != ESP_OK || Storage_writeHeader(header, LogSchema_size()) != ESP_OK){
+					LogSchema_rewind();
+				}
+				continue;
+			}
 		}
 
 		// Skip if timeout occured (max 100ms)
