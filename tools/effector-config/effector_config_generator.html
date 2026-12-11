@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KPPTR effector configuration</title>
+<!--
+  KPPTR effector configuration generator.
+  Single file, no dependencies, works offline: open it in a browser.
+  Produces main/effector_config.h with EffectorConfig_apply(), called from the
+  effector task in main.c after Effector_init(). See CLAUDE.md (Effector_driver).
+-->
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --text: #1d232b; --muted: #66707c; --line: #dde1e6;
+  --accent: #1f6feb; --accent-weak: #e7f0ff; --changed: #fff6d6;
+  --err: #c62828; --err-bg: #fdecec; --warn: #9a6200; --warn-bg: #fff4dc; --info: #1f5fa8; --info-bg: #e9f2fd;
+  --code-bg: #0f141a; --code-text: #d7e0ea; --radius: 8px;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12161b; --panel: #1a2027; --text: #e4e9ef; --muted: #98a3af; --line: #2c343d;
+    --accent: #5b9dff; --accent-weak: #1c2a3d; --changed: #3a3216;
+    --err: #ff7b7b; --err-bg: #3a1c1c; --warn: #f0b860; --warn-bg: #3a2e16; --info: #8cbcff; --info-bg: #182a40;
+    --code-bg: #0b0f13; --code-text: #d7e0ea;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+header { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center;
+  padding: 10px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+header h1 { font-size: 16px; margin: 0 auto 0 0; }
+header h1 small { font-weight: 400; color: var(--muted); margin-left: 8px; }
+button, select, input { font: inherit; color: inherit; }
+button { padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary:disabled { opacity: .45; cursor: not-allowed; }
+button.icon { padding: 3px 7px; line-height: 1; }
+button.link { border: none; background: none; color: var(--accent); padding: 4px 6px; }
+input, select { padding: 4px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); }
+input[type=number] { width: 80px; }
+input.label { width: 150px; }
+input:focus, select:focus { outline: 2px solid var(--accent-weak); border-color: var(--accent); }
+input.bad { border-color: var(--err); background: var(--err-bg); }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 40%); gap: 20px; padding: 20px; align-items: start; }
+@media (max-width: 1100px) { .layout { grid-template-columns: 1fr; } .side { position: static !important; } }
+section.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 20px; }
+section.card > h2 { font-size: 15px; margin: 0 0 4px; }
+.hint { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+th { font-size: 12px; font-weight: 600; color: var(--muted); }
+tr.group td { font-weight: 600; padding-top: 12px; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+tr.changed td { background: var(--changed); }
+td.out { font-family: var(--mono); font-weight: 600; white-space: nowrap; }
+.events { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 12px; }
+.event { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
+.event.used { border-color: var(--accent); }
+.event-head { display: flex; align-items: baseline; gap: 8px; }
+.event-head b { font-size: 14px; }
+.event-head code { font-size: 11px; color: var(--muted); }
+.badge { font-size: 11px; padding: 1px 6px; border-radius: 10px; background: var(--accent-weak); color: var(--accent); margin-left: auto; white-space: nowrap; }
+.count { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.event p { margin: 4px 0 8px; color: var(--muted); font-size: 12.5px; }
+.action { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 0; }
+.action .n { width: 18px; color: var(--muted); font-size: 12px; text-align: right; }
+.action label { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 4px; }
+.action input[type=number] { width: 72px; }
+.side { position: sticky; top: 70px; }
+.checks { list-style: none; margin: 0; padding: 0; }
+.checks li { padding: 6px 10px; border-radius: 6px; margin-bottom: 6px; font-size: 13px; }
+.checks li.error { background: var(--err-bg); color: var(--err); }
+.checks li.warn { background: var(--warn-bg); color: var(--warn); }
+.checks li.info { background: var(--info-bg); color: var(--info); }
+.checks li.ok { background: var(--info-bg); color: var(--info); }
+.checks li::before { font-weight: 700; margin-right: 6px; }
+.checks li.error::before { content: "Error"; }
+.checks li.warn::before { content: "Warning"; }
+.checks li.info::before { content: "Note"; }
+.preview-head { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.preview-head h2 { margin: 0 auto 0 0; font-size: 15px; font-family: var(--mono); }
+pre.code { margin: 0; max-height: calc(100vh - 360px); min-height: 200px; overflow: auto; padding: 12px; border-radius: 6px;
+  background: var(--code-bg); color: var(--code-text); font: 12px/1.5 var(--mono); white-space: pre; }
+.opts { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; margin-bottom: 10px; font-size: 13px; }
+.opts label { display: flex; align-items: center; gap: 6px; }
+.toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg);
+  padding: 8px 14px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+.toast.show { opacity: .92; }
+.drop { outline: 3px dashed var(--accent); outline-offset: -8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Effector configuration <small>KPPTR firmware → main/effector_config.h</small></h1>
+  <button id="btn-defaults" title="Bindings the firmware used before this tool">Load firmware setup</button>
+  <button id="btn-import" title="Continue editing an effector_config.h made with this tool">Import .h…</button>
+  <button id="btn-clear">Clear all</button>
+  <button id="btn-download" class="primary">Download effector_config.h</button>
+  <input id="file" type="file" accept=".h,.txt" hidden>
+</header>
+
+<div class="layout">
+  <main>
+    <section class="card">
+      <h2>Outputs</h2>
+      <p class="hint">How each output behaves when an event drives it. Only values that differ from the type
+        defaults are written to the file (highlighted). Labels are comments only.
+        Igniter: on when the value is above 0. Servo / S.BUS: position −100…100.</p>
+      <table>
+        <thead><tr><th>Output</th><th>Label</th><th>Active value</th><th>Inactive value</th>
+          <th title="0 = stays active until deactivated">Active for (ms)</th><th>Ignore arming</th><th></th></tr></thead>
+        <tbody id="outputs"></tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>Flight events</h2>
+      <p class="hint">Events do nothing unless you bind actions to them. Up to 8 actions per event, run in the order
+        shown. Delay 0 runs in the same main-loop iteration as the event; otherwise from the effector task
+        (10 ms steps, up to 60 s, at most ~20 ms late). Disarming cancels delayed actions that have not run yet.</p>
+      <div class="events" id="events"></div>
+    </section>
+  </main>
+
+  <aside class="side">
+    <section class="card">
+      <h2>Checks</h2>
+      <ul class="checks" id="checks"></ul>
+    </section>
+    <section class="card">
+      <div class="preview-head">
+        <h2>effector_config.h</h2>
+        <button id="btn-copy">Copy</button>
+      </div>
+      <div class="opts">
+        <label><input type="checkbox" id="opt-guards" checked> Board guards</label>
+        <span class="hint" style="margin:0">leave out outputs a board does not have, at compile time</span>
+      </div>
+      <pre class="code" id="preview"></pre>
+    </section>
+  </aside>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+
+/* ------------------------------------------------------------------ */
+/* Firmware model (must match components/Effector_driver)             */
+/* ------------------------------------------------------------------ */
+const TOOL_VERSION = 1;
+const MAX_ACTIONS = 8;
+const DELAY_MAX_MS = 60000, DELAY_STEP_MS = 10;
+const ACT_MIN_MS = 10, ACT_MAX_MS = 10000, ACT_STEP_MS = 10;
+
+const OUTPUTS = [];
+for (let n = 1; n <= 4; n++) OUTPUTS.push({ key: "IGN" + n,   c: "EFFECTOR_IGN_" + n,   type: "ign",   n });
+for (let n = 1; n <= 4; n++) OUTPUTS.push({ key: "SERVO" + n, c: "EFFECTOR_SERVO_" + n, type: "servo", n });
+for (let n = 1; n <= 8; n++) OUTPUTS.push({ key: "SBUS" + n,  c: "EFFECTOR_SBUS_" + n,  type: "sbus",  n });
+const OUT = Object.fromEntries(OUTPUTS.map(o => [o.key, o]));
+const TYPE_NAME = { ign: "Igniters", servo: "PWM servos", sbus: "S.BUS channels" };
+
+function typeDefaults(type) {
+  return type === "ign"
+    ? { active: 1,   inactive: 0, ignoreArm: false, time: 100 }
+    : { active: 100, inactive: 0, ignoreArm: false, time: 0 };
+}
+
+const EVENTS = [
+  { key: "LIFTOFF",        name: "Liftoff",              src: "FSD",    desc: "PREFLIGHT → BOOST: motor ignition detected (axial acceleration above 2.6 g)." },
+  { key: "BURNOUT_1",      name: "First stage burnout",  src: "FSD",    desc: "BOOST → SECOND_STAGE_DELAY." },
+  { key: "IGNITION_2",     name: "Second stage ignition",src: "FSD",    desc: "After the staging delay while still climbing faster than 10 m/s. Leave empty for single-stage rockets." },
+  { key: "BURNOUT_2",      name: "Second stage burnout", src: "FSD",    desc: "SECOND_STAGE_BOOST → FREEFLIGHT. Not after a failed second stage ignition." },
+  { key: "APOGEE",         name: "Apogee",               src: "FSD",    desc: "Altitude 10 m below the maximum (FREEFALL). One main-loop iteration (10 ms) before Drogue deploy." },
+  { key: "DROGUE_DEPLOY",  name: "Drogue deploy",        src: "FSD",    desc: "First parachute: one loop after apogee detection. Fired again on drogue failure (with Main deploy)." },
+  { key: "MAIN_DEPLOY",    name: "Main deploy",          src: "FSD",    desc: "Second parachute: at the main deployment altitude. Also fired on drogue failure." },
+  { key: "LANDING",        name: "Landing",              src: "FSD",    desc: "Below 200 m and nearly stationary. SHUTDOWN (and disarming) follows 10 s later." },
+  { key: "CANSAT_BATCH_1", name: "CanSat batch 1",       src: "Cansat", desc: "Released by Cansat_driver 2.5 s before predicted apogee (or at free fall)." },
+  { key: "CANSAT_BATCH_2", name: "CanSat batch 2",       src: "Cansat", desc: "0.5 s after batch 1 (or at free fall)." },
+  { key: "CANSAT_BATCH_3", name: "CanSat batch 3",       src: "Cansat", desc: "0.5 s after batch 2 (or at free fall)." },
+  { key: "CANSAT_BATCH_4", name: "CanSat batch 4",       src: "Cansat", desc: "0.5 s after batch 3, ~1 s before apogee (or at free fall)." },
+];
+const EV = Object.fromEntries(EVENTS.map(e => [e.key, e]));
+const ACTS = { activate: "EFFECTOR_ACT_ACTIVATE", deactivate: "EFFECTOR_ACT_DEACTIVATE", set: "EFFECTOR_ACT_SET" };
+const ACT_LABEL = { activate: "Activate", deactivate: "Deactivate", set: "Set value" };
+
+/* ------------------------------------------------------------------ */
+/* State                                                              */
+/* ------------------------------------------------------------------ */
+function emptyState() {
+  const outputs = {};
+  for (const o of OUTPUTS) outputs[o.key] = Object.assign({ label: "" }, typeDefaults(o.type));
+  const events = {};
+  for (const e of EVENTS) events[e.key] = [];
+  return { version: TOOL_VERSION, guards: true, outputs, events };
+}
+
+/* Bindings main.c made before this tool existed */
+function firmwareState() {
+  const s = emptyState();
+  s.outputs.IGN1.label = "drogue";
+  s.outputs.IGN2.label = "main";
+  s.outputs.IGN3.label = "second stage";
+  for (let b = 1; b <= 4; b++) {
+    Object.assign(s.outputs["SBUS" + (b + 1)], { label: "cansat batch " + b, ignoreArm: true, time: 0 });
+    s.events["CANSAT_BATCH_" + b].push({ out: "SBUS" + (b + 1), act: "activate", value: 0, delay: 0 });
+  }
+  s.events.IGNITION_2.push({ out: "IGN3", act: "activate", value: 0, delay: 0 });
+  s.events.DROGUE_DEPLOY.push({ out: "IGN1", act: "activate", value: 0, delay: 0 });
+  s.events.MAIN_DEPLOY.push({ out: "IGN2", act: "activate", value: 0, delay: 0 });
+  return s;
+}
+
+/* Accepts anything JSON-shaped; keeps what is valid, fills the rest with defaults */
+function normalize(raw) {
+  const s = emptyState();
+  if (!raw || typeof raw !== "object") return s;
+  s.guards = raw.guards !== false;
+  for (const o of OUTPUTS) {
+    const r = raw.outputs && raw.outputs[o.key];
+    if (!r) continue;
+    const d = s.outputs[o.key];
+    d.label = cleanLabel(r.label);
+    for (const k of ["active", "inactive", "time"]) if (Number.isFinite(Number(r[k]))) d[k] = Math.trunc(Number(r[k]));
+    d.ignoreArm = !!r.ignoreArm;
+  }
+  for (const e of EVENTS) {
+    const list = raw.events && Array.isArray(raw.events[e.key]) ? raw.events[e.key] : [];
+    s.events[e.key] = list.slice(0, MAX_ACTIONS)
+      .filter(a => a && OUT[a.out] && ACTS[a.act])
+      .map(a => ({ out: a.out, act: a.act, value: Math.trunc(Number(a.value) || 0), delay: Math.trunc(Number(a.delay) || 0) }));
+  }
+  return s;
+}
+
+function cleanLabel(v) {
+  return String(v == null ? "" : v).replace(/\*\//g, "").replace(/[\r\n\t]/g, " ").replace(/[^\x20-\x7E]/g, "").slice(0, 40).trim();
+}
+
+let state;
+const STORE_KEY = "kpptr-effector-config";
+function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* storage unavailable */ } }
+function load() {
+  try { const t = localStorage.getItem(STORE_KEY); if (t) return normalize(JSON.parse(t)); } catch (e) { /* ignore */ }
+  return firmwareState();
+}
+
+/* ------------------------------------------------------------------ */
+/* Validation                                                         */
+/* ------------------------------------------------------------------ */
+const inRange = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+function badValue(v) { return !inRange(v, -100, 100); }
+function badActTime(t) { return !(t === 0 || (inRange(t, ACT_MIN_MS, ACT_MAX_MS) && t % ACT_STEP_MS === 0)); }
+function badDelay(d) { return !(inRange(d, 0, DELAY_MAX_MS) && d % DELAY_STEP_MS === 0); }
+function isDefault(o, cfg) {
+  const d = typeDefaults(o.type);
+  return cfg.active === d.active && cfg.inactive === d.inactive && cfg.ignoreArm === d.ignoreArm && cfg.time === d.time;
+}
+
+function checks(s) {
+  const out = [];
+  const add = (level, text) => out.push({ level, text });
+
+  for (const o of OUTPUTS) {
+    const c = s.outputs[o.key];
+    if (badValue(c.active) || badValue(c.inactive)) add("error", `${o.key}: values must be −100…100.`);
+    if (badActTime(c.time)) add("error", `${o.key}: "active for" must be 0 or ${ACT_MIN_MS}…${ACT_MAX_MS} ms in ${ACT_STEP_MS} ms steps.`);
+  }
+  for (const e of EVENTS) {
+    s.events[e.key].forEach((a, i) => {
+      if (badDelay(a.delay)) add("error", `${e.name}, action ${i + 1}: delay must be 0…${DELAY_MAX_MS} ms in ${DELAY_STEP_MS} ms steps.`);
+      if (a.act === "set" && badValue(a.value)) add("error", `${e.name}, action ${i + 1}: value must be −100…100.`);
+    });
+  }
+
+  const used = new Set();
+  for (const e of EVENTS) for (const a of s.events[e.key]) used.add(a.out);
+  const firesIgniter = key => s.events[key].some(a => OUT[a.out].type === "ign" && (a.act === "activate" || (a.act === "set" && a.value > 0)));
+
+  if (!firesIgniter("DROGUE_DEPLOY")) add("warn", "Drogue deploy fires no igniter.");
+  if (!firesIgniter("MAIN_DEPLOY")) add("warn", "Main deploy fires no igniter.");
+
+  const cansatUsed = EVENTS.some(e => e.src === "Cansat" && s.events[e.key].length > 0);
+  if (cansatUsed && firesIgniter("APOGEE"))
+    add("warn", "An igniter fires on Apogee while CanSat batches are bound: it fires before the CanSats that are still inside are released. Bind the drogue to Drogue deploy instead.");
+
+  for (const o of OUTPUTS) {
+    if (o.type !== "ign" || !used.has(o.key)) continue;
+    const c = s.outputs[o.key];
+    if (c.time === 0) add("warn", `${o.key} stays powered once activated ("active for" 0). Igniters normally use a pulse (default 100 ms).`);
+    if (c.ignoreArm) add("warn", `${o.key} ignores arming: it can fire while the flight computer is disarmed.`);
+    if (c.active <= 0) add("warn", `${o.key}: active value ${c.active} does not switch the igniter on (needs > 0).`);
+  }
+  for (const e of EVENTS) {
+    const seen = new Set();
+    for (const a of s.events[e.key]) {
+      const k = a.out + a.act + a.value + "@" + a.delay;
+      if (seen.has(k)) { add("warn", `${e.name}: the same action on ${a.out} is bound twice.`); break; }
+      seen.add(k);
+    }
+  }
+
+  const notEverywhere = [...used].filter(k => (OUT[k].type === "ign" && OUT[k].n >= 3) || OUT[k].type !== "ign");
+  if (notEverywhere.length)
+    add("info", `${notEverywhere.join(", ")} ${notEverywhere.length > 1 ? "are" : "is"} not on every board (PTR-micro: 2 igniters, no servos, no S.BUS; mini: 3 igniters, no PWM servos). ` +
+      (s.guards ? "Board guards leave those bindings out where the output does not exist." : "Without board guards they are rejected at boot (error in the log, EffectorConfig_apply() returns ESP_FAIL)."));
+  if ([...used].some(k => OUT[k].type === "sbus"))
+    add("info", "S.BUS frames are not transmitted by the firmware yet (SBUS_update() is never called): S.BUS bindings only change the channel values in memory.");
+  if (cansatUsed) add("info", "CanSat batch bindings are compiled only when CFG_CANSAT_ROCKET is defined (CONFIG.h).");
+
+  if (!out.some(c => c.level === "error" || c.level === "warn")) add("ok", "No problems found.");
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* Code generation                                                    */
+/* ------------------------------------------------------------------ */
+function guardOf(outKey, evKey) {
+  const parts = [];
+  if (evKey && EV[evKey].src === "Cansat") parts.push("defined(CFG_CANSAT_ROCKET)");
+  if (state_guards()) {
+    const o = OUT[outKey];
+    if (o.type === "ign") parts.push(`(IGN_NUM >= ${o.n})`);
+    if (o.type === "servo") parts.push(`defined(BOARD_SERVO_PWM_NUM) && (BOARD_SERVO_PWM_NUM >= ${o.n})`);
+    if (o.type === "sbus") parts.push("defined(UART_EXT_UART) && defined(UART_EXT_OUT) && defined(UART_EXT_IN)");
+  }
+  return parts.join(" && ");
+}
+let genState = null;
+const state_guards = () => genState.guards;
+
+function emitGuarded(lines, items, indent) {
+  /* items: {guard, text}; consecutive items with the same guard share one #if */
+  let open = "";
+  for (const it of items) {
+    if (it.guard !== open) {
+      if (open) lines.push("#endif");
+      if (it.guard) lines.push("#if " + it.guard);
+      open = it.guard;
+    }
+    lines.push(indent + it.text);
+  }
+  if (open) lines.push("#endif");
+}
+
+function describeAction(a) {
+  let t = `${a.out} ${a.act}`;
+  if (a.act === "set") t += ` ${a.value}`;
+  if (a.delay) t += ` +${a.delay} ms`;
+  return t;
+}
+
+function generate(s) {
+  genState = s;
+  const L = [];
+  const pad = (t, n) => (t + " ".repeat(n)).slice(0, Math.max(n, t.length));
+
+  const changed = OUTPUTS.filter(o => !isDefault(o, s.outputs[o.key]));
+  const bound = EVENTS.filter(e => s.events[e.key].length > 0);
+
+  L.push("/*");
+  L.push(" * effector_config.h - effector configuration and flight event bindings");
+  L.push(" *");
+  L.push(" * GENERATED by tools/effector-config/effector_config_generator.html.");
+  L.push(" * To change it, open that page, use \"Import .h...\" on this file, edit and download again.");
+  L.push(" *");
+  L.push(" * Usage (main.c, effector task, after Effector_init()):");
+  L.push(" *     #include \"effector_config.h\"");
+  L.push(" *     if(EffectorConfig_apply() != ESP_OK){ ... }");
+  L.push(" *");
+  L.push(" * Outputs (settings that differ from the type defaults):");
+  if (!changed.length) L.push(" *     none");
+  for (const o of changed) {
+    const c = s.outputs[o.key];
+    L.push(` *     ${pad(o.key, 7)} ${pad(c.label ? '"' + c.label + '"' : "", 22)} active ${c.active}, inactive ${c.inactive}, ` +
+      `${c.ignoreArm ? "ignores arming" : "arming required"}, ${c.time ? c.time + " ms" : "stays active"}`);
+  }
+  L.push(" * Event bindings:");
+  if (!bound.length) L.push(" *     none - no event drives any output");
+  for (const e of bound) {
+    L.push(` *     ${pad(e.key, 15)} ${s.events[e.key].map(describeAction).join(", ")}`);
+  }
+  L.push(" *");
+  if (s.guards) {
+    L.push(" * Board guards: bindings to outputs a board does not have are left out at compile time");
+    L.push(" * (IGN_n: IGN_NUM >= n; SERVO_n: BOARD_SERVO_PWM_NUM >= n; SBUS_n: UART_EXT_*).");
+  } else {
+    L.push(" * Board guards: off - outputs a board does not have are rejected at runtime");
+    L.push(" * (error in the log, EffectorConfig_apply() returns ESP_FAIL).");
+  }
+  L.push(" * CanSat batch events are bound only when CFG_CANSAT_ROCKET is defined (CONFIG.h).");
+  L.push(" */");
+  L.push("#pragma once");
+  L.push("");
+  L.push('#include "esp_err.h"');
+  L.push('#include "BOARD_cfg.h"');
+  L.push('#include "CONFIG.h"');
+  L.push('#include "Effector_driver.h"');
+  L.push("");
+  L.push("/**");
+  L.push(" * @brief Applies the effector configuration and binds the flight events.");
+  L.push(" *        Call once from the effector task, after Effector_init().");
+  L.push(" * @return ESP_OK, or ESP_FAIL if any setting was rejected (reason in the log).");
+  L.push(" */");
+  L.push("static inline esp_err_t EffectorConfig_apply(void){");
+  L.push("    int failed = 0;");
+  L.push("#define EFFCFG_CHECK(call)  do { if((call) != ESP_OK){ failed++; } } while(0)");
+  L.push("");
+  L.push("    //----- Outputs (only settings that differ from the type defaults) -----");
+  if (!changed.length) L.push("    // none");
+  emitGuarded(L, changed.map(o => {
+    const c = s.outputs[o.key];
+    return {
+      guard: guardOf(o.key, null),
+      text: `EFFCFG_CHECK(Effector_configure(${o.c}, &(const effector_cfg_t){ .active_value = ${c.active}, ` +
+        `.inactive_value = ${c.inactive}, .ignore_arm = ${c.ignoreArm}, .activation_time_ms = ${c.time} }));` +
+        (c.label ? `  /* ${c.label} */` : "")
+    };
+  }), "    ");
+  L.push("");
+  L.push("    //----- Flight event bindings: Effector_bindEvent(event, effector, delay_ms, act, value) -----");
+  if (!bound.length) L.push("    // none");
+  for (const e of bound) {
+    L.push(`    // ${e.name}`);
+    emitGuarded(L, s.events[e.key].map(a => {
+      const lbl = s.outputs[a.out].label;
+      return {
+        guard: guardOf(a.out, e.key),
+        text: `EFFCFG_CHECK(Effector_bindEvent(EFFECTOR_EVENT_${e.key}, ${OUT[a.out].c}, ${a.delay}, ${ACTS[a.act]}, ${a.act === "set" ? a.value : 0}));` +
+          (lbl ? `  /* ${lbl} */` : "")
+      };
+    }), "    ");
+  }
+  L.push("");
+  L.push("#undef EFFCFG_CHECK");
+  L.push("    return (failed == 0) ? ESP_OK : ESP_FAIL;");
+  L.push("}");
+  L.push("");
+  L.push("/* Tool data, read by \"Import .h...\" - do not edit.");
+  L.push("EFFECTOR_CONFIG_JSON_BEGIN");
+  L.push(JSON.stringify(s).replace(/\*\//g, "*\\/"));
+  L.push("EFFECTOR_CONFIG_JSON_END");
+  L.push("*/");
+  L.push("");
+  return L.join("\n");
+}
+
+function parseHeader(text) {
+  const m = /EFFECTOR_CONFIG_JSON_BEGIN\s*([\s\S]*?)\s*EFFECTOR_CONFIG_JSON_END/.exec(text);
+  if (!m) throw new Error("No tool data found. Only files made with this page can be imported.");
+  return normalize(JSON.parse(m[1]));
+}
+
+/* ------------------------------------------------------------------ */
+/* UI                                                                 */
+/* ------------------------------------------------------------------ */
+const $ = sel => document.querySelector(sel);
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k in e && typeof v !== "string") e[k] = v;
+    else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+}
+function numInput(value, onChange, attrs) {
+  const i = el("input", Object.assign({ type: "number", value: String(value) }, attrs || {}));
+  i.addEventListener("input", () => { onChange(i.value === "" ? NaN : Number(i.value)); });
+  return i;
+}
+function outLabel(key) {
+  const l = state.outputs[key].label;
+  return l ? `${key} - ${l}` : key;
+}
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("show"), 1800);
+}
+
+function renderOutputs() {
+  const tb = $("#outputs"); tb.textContent = "";
+  let lastType = "";
+  for (const o of OUTPUTS) {
+    if (o.type !== lastType) { tb.append(el("tr", { class: "group" }, el("td", { colspan: "7" }, TYPE_NAME[o.type]))); lastType = o.type; }
+    const c = state.outputs[o.key];
+    const row = el("tr", { "data-out": o.key });
+    let reset;
+    const mark = () => { const ch = !isDefault(o, c); row.classList.toggle("changed", ch); reset.style.visibility = ch ? "" : "hidden"; };
+    const upd = () => { mark(); refresh(false); };
+    const v = (k, check) => {
+      const i = numInput(c[k], n => { c[k] = Number.isFinite(n) ? Math.trunc(n) : NaN; i.classList.toggle("bad", check(c[k])); upd(); },
+        { step: k === "time" ? "10" : "1", "data-k": k });
+      i.classList.toggle("bad", check(c[k]));
+      return i;
+    };
+    const label = el("input", { class: "label", value: c.label, placeholder: o.n === 1 ? "e.g. drogue" : "", maxlength: "40", "data-k": "label" });
+    label.addEventListener("input", () => { c.label = cleanLabel(label.value); refresh(true); });
+    const arm = el("input", { type: "checkbox", "data-k": "ignoreArm" }); arm.checked = c.ignoreArm;
+    arm.addEventListener("change", () => { c.ignoreArm = arm.checked; upd(); });
+    reset = el("button", { class: "link", title: "Back to type defaults", onclick: () => {
+      Object.assign(c, typeDefaults(o.type)); renderOutputs(); refresh(false); } }, "reset");
+    row.append(el("td", { class: "out" }, o.key), el("td", {}, label),
+      el("td", {}, v("active", badValue)), el("td", {}, v("inactive", badValue)),
+      el("td", {}, v("time", badActTime)), el("td", {}, arm), el("td", {}, reset));
+    mark();
+    tb.append(row);
+  }
+}
+
+function renderEvents() {
+  const box = $("#events"); box.textContent = "";
+  for (const e of EVENTS) {
+    const list = state.events[e.key];
+    const card = el("div", { class: "event" + (list.length ? " used" : ""), "data-ev": e.key });
+    card.append(el("div", { class: "event-head" },
+      el("b", {}, e.name), el("code", {}, "EFFECTOR_EVENT_" + e.key),
+      el("span", { class: "badge" }, e.src === "FSD" ? "flight state" : "CanSat"),
+      el("span", { class: "count" }, `${list.length}/${MAX_ACTIONS}`)));
+    card.append(el("p", {}, e.desc));
+
+    list.forEach((a, i) => {
+      const sel = el("select", { "data-k": "out" });
+      let grp = null, lastType = "";
+      for (const o of OUTPUTS) {
+        if (o.type !== lastType) { grp = el("optgroup", { label: TYPE_NAME[o.type] }); sel.append(grp); lastType = o.type; }
+        grp.append(el("option", { value: o.key }, outLabel(o.key)));
+      }
+      sel.value = a.out;
+      sel.addEventListener("change", () => { a.out = sel.value; refresh(false); });
+
+      const act = el("select", { "data-k": "act" });
+      for (const k of Object.keys(ACTS)) act.append(el("option", { value: k }, ACT_LABEL[k]));
+      act.value = a.act;
+      const val = numInput(a.value, n => { a.value = Number.isFinite(n) ? Math.trunc(n) : NaN; val.classList.toggle("bad", badValue(a.value)); refresh(false); },
+        { min: "-100", max: "100", "data-k": "value" });
+      const valWrap = el("label", {}, "value", val);
+      valWrap.style.display = a.act === "set" ? "" : "none";
+      act.addEventListener("change", () => { a.act = act.value; valWrap.style.display = a.act === "set" ? "" : "none"; refresh(false); });
+
+      const del = numInput(a.delay, n => { a.delay = Number.isFinite(n) ? Math.trunc(n) : NaN; del.classList.toggle("bad", badDelay(a.delay)); refresh(false); },
+        { min: "0", max: String(DELAY_MAX_MS), step: "10", "data-k": "delay" });
+      del.classList.toggle("bad", badDelay(a.delay));
+
+      const move = d => () => { const j = i + d; if (j < 0 || j >= list.length) return; [list[i], list[j]] = [list[j], list[i]]; renderEvents(); refresh(false); };
+      card.append(el("div", { class: "action" },
+        el("span", { class: "n" }, String(i + 1)), sel, act, valWrap, el("label", {}, "delay", del, "ms"),
+        el("button", { class: "icon", title: "Move up", onclick: move(-1) }, "↑"),
+        el("button", { class: "icon", title: "Move down", onclick: move(1) }, "↓"),
+        el("button", { class: "icon", title: "Remove", "data-k": "remove", onclick: () => { list.splice(i, 1); renderEvents(); refresh(false); } }, "✕")));
+    });
+
+    if (list.length < MAX_ACTIONS) {
+      card.append(el("button", { class: "link", "data-k": "add", onclick: () => {
+        const prev = list[list.length - 1];
+        list.push({ out: prev ? prev.out : "IGN1", act: "activate", value: 0, delay: 0 });
+        renderEvents(); refresh(false);
+      } }, "+ Add action"));
+    }
+    box.append(card);
+  }
+}
+
+function refresh(relabel) {
+  if (relabel) renderEvents();   // labels appear in the output dropdowns
+  state.guards = $("#opt-guards").checked;
+  const list = checks(state);
+  const ul = $("#checks"); ul.textContent = "";
+  for (const c of list) ul.append(el("li", { class: c.level }, c.text));
+  const hasError = list.some(c => c.level === "error");
+  $("#btn-download").disabled = hasError;
+  $("#btn-download").title = hasError ? "Fix the errors first" : "";
+  $("#preview").textContent = hasError ? "/* Fix the errors listed under Checks to generate the file. */" : generate(state);
+  for (const card of document.querySelectorAll(".event")) {
+    const n = state.events[card.dataset.ev].length;
+    card.classList.toggle("used", n > 0);
+    card.querySelector(".count").textContent = `${n}/${MAX_ACTIONS}`;
+  }
+  save();
+}
+
+function renderAll() {
+  $("#opt-guards").checked = state.guards;
+  renderOutputs(); renderEvents(); refresh(false);
+}
+
+function importText(text) {
+  try { state = parseHeader(text); renderAll(); toast("Imported"); }
+  catch (e) { alert("Import failed: " + e.message); }
+}
+
+$("#btn-defaults").onclick = () => {
+  if (confirm("Replace the current configuration with the firmware setup (IGN3 second stage, IGN1 drogue, IGN2 main, CanSat batches on SBUS2-5)?")) {
+    state = firmwareState(); renderAll(); toast("Firmware setup loaded");
+  }
+};
+$("#btn-clear").onclick = () => {
+  if (confirm("Remove all bindings and reset every output to its defaults?")) { state = emptyState(); renderAll(); }
+};
+$("#btn-import").onclick = () => $("#file").click();
+$("#file").onchange = ev => {
+  const f = ev.target.files[0]; if (!f) return;
+  f.text().then(importText); ev.target.value = "";
+};
+$("#btn-download").onclick = () => {
+  const blob = new Blob([generate(state)], { type: "text/x-c" });
+  const a = el("a", { href: URL.createObjectURL(blob), download: "effector_config.h" });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast("Saved effector_config.h - put it in main/");
+};
+$("#btn-copy").onclick = async () => {
+  const text = $("#preview").textContent;
+  try { await navigator.clipboard.writeText(text); }
+  catch (e) {
+    const r = document.createRange(); r.selectNodeContents($("#preview"));
+    const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); document.execCommand("copy"); sel.removeAllRanges();
+  }
+  toast("Copied");
+};
+$("#opt-guards").onchange = () => refresh(false);
+
+document.addEventListener("dragover", e => { e.preventDefault(); document.body.classList.add("drop"); });
+document.addEventListener("dragleave", e => { if (!e.relatedTarget) document.body.classList.remove("drop"); });
+document.addEventListener("drop", e => {
+  e.preventDefault(); document.body.classList.remove("drop");
+  const f = e.dataTransfer.files[0]; if (f) f.text().then(importText);
+});
+
+state = load();
+renderAll();
+</script>
+</body>
+</html>
