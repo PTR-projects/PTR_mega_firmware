@@ -86,7 +86,7 @@ Not every board has every feature. See [Supported boards](#supported-boards).
    ```
    The first build downloads the ESP-IDF toolchain and takes a while. Pick the environment from the [Supported boards](#supported-boards) table. Building without `-e` builds every board.
 
-The web interface sources are in `components/Web_driver/www_uncompressed/`. Each build minifies them into `components/Web_driver/www/` (the script installs `rcssmin`, `rjsmin` and `htmlmin` with pip if needed), so edit only `www_uncompressed/`.
+The web interface sources are in `components/Web_driver/www_uncompressed/`. Each `pio run` (build, `upload`, `uploadfs`) minifies them into `components/Web_driver/www/` (the script installs `rcssmin`, `rjsmin` and `htmlmin` with pip if needed), so edit only `www_uncompressed/`.
 
 ## Flashing firmware
 1. Connect the board with a USB cable. If it does not enter programming mode automatically, hold `boot`, press `rst`, then release `boot`.

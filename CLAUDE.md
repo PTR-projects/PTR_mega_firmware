@@ -95,7 +95,7 @@ buffer (`DA_MAIN_QUEUE_SIZE 100`) between main and storage. Main-loop functions 
 - **Wifi_driver** / **Web_driver**: AP (`CONFIG_ESP_WIFI_SSID` per board, password `MeteorPTR`, http://192.168.4.1). HTTP endpoints: `/` `/status` `/live` `/pref` (GET), `/cmd` `/config` (POST JSON), `/upload/*`, `/delete/*`, `/*` file download incl. `meas.bin` (flight log stream). `/cmd` commands: `ign_set`, `config_default`, `arm`, `disarm` (master key `CONFIG_KPPTR_MASTERKEY` = 2137).
 
 ## Rules / gotchas
-1. **Web UI sources:** edit `components/Web_driver/www_uncompressed/`. `www/` is **generated** by `helpers/minify_www.py`, run automatically at CMake configure time; never hand-edit `www/`.
+1. **Web UI sources:** edit `components/Web_driver/www_uncompressed/`. `www/` is **generated** by `helpers/minify_www.py`, run automatically as a PlatformIO pre-script (`extra_scripts` in `platformio.ini`) at the start of every `pio run`; never hand-edit `www/`.
 2. **`uploadfs` rewrites the `www` SPIFFS partition, which also holds `preferences.txt`** → device config resets to defaults.
 3. **`DataPackage_t` is a binary log format.** Any change must be mirrored in `parseDataPackageCsvLine()` in `www_uncompressed/scripts.js` (offsets, packed, little-endian) and in any ground-side parser; SimpleFS packet = 128 B (6 B header + 122 B payload + CRC16 at 126).
 4. **RF packet structs (`PTR_DataPacket.h`) are a wire protocol shared with the ground station** — keep packed layouts, units and scaling (`_100`, `_10`, 1e-7 deg) stable; bump `msg_ver` or add a new `msg_type` instead of silently changing.

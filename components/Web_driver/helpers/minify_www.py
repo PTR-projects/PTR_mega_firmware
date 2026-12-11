@@ -5,22 +5,33 @@ Minify web source files for the PTR firmware SPIFFS image.
 Reads from:  components/Web_driver/www_uncompressed/
 Writes to:   components/Web_driver/www/
 
-Run from the project root before building, or whenever www_uncompressed files change.
+Runs automatically before every `pio run` (extra_scripts = pre:... in platformio.ini).
+Can also be run by hand: python components/Web_driver/helpers/minify_www.py
 Requires Python 3.6+. Installs rcssmin, rjsmin, htmlmin automatically on first run.
 """
 
+import importlib
 import os
 import re
 import subprocess
 import sys
 
-SCRIPT_DIR     = os.path.dirname(os.path.abspath(__file__))
-COMPONENT_DIR = os.path.dirname(SCRIPT_DIR)   # one level up → components/Web_driver/
+# Loaded by PlatformIO as an extra_script? (SCons provides Import, but no __file__)
+try:
+    Import("env")  # noqa: F821
+    IN_PLATFORMIO = True
+except NameError:
+    IN_PLATFORMIO = False
+
+if IN_PLATFORMIO:
+    COMPONENT_DIR = os.path.join(env.subst("$PROJECT_DIR"), "components", "Web_driver")  # noqa: F821
+else:
+    SCRIPT_DIR    = os.path.dirname(os.path.abspath(__file__))
+    COMPONENT_DIR = os.path.dirname(SCRIPT_DIR)   # one level up → components/Web_driver/
+    sys.stdin.close()   # detach stdin — prevents any blocking read (never close PlatformIO's)
 
 SRC_DIR = os.path.join(COMPONENT_DIR, "www_uncompressed")
 DST_DIR = os.path.join(COMPONENT_DIR, "www")
-
-sys.stdin.close()   # detach stdin immediately — prevents any blocking read
 
 
 # ---------------------------------------------------------------------------
@@ -32,8 +43,10 @@ def _install_packages():
     try:
         subprocess.check_call(
             [sys.executable, "-m", "pip", "install", "--quiet"] + pkgs,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=60,
         )
+        importlib.invalidate_caches()   # make freshly installed packages importable
         return True
     except Exception:
         return False
@@ -158,5 +171,11 @@ def main():
     print(f"\nOutput written to:\n  {DST_DIR}")
 
 
-if __name__ == "__main__":
+if IN_PLATFORMIO:
+    print("Web assets minifying...")
+    try:
+        main()
+    except (Exception, SystemExit) as exc:   # never break the firmware build over this
+        print(f"WARNING: web assets minify failed: {exc!r}")
+elif __name__ == "__main__":
     main()
