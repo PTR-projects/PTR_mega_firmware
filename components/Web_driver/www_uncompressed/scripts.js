@@ -495,6 +495,7 @@ async function storage_download_csv_handler() {
 				const crcCalc = crc16_le(packet, 126);
 
 				if (crcStored === crcCalc && pre === SFS_PREAMBLE_SCHEMA) {
+					/* Build info frames (magic 'PTI1') share this preamble; acceptSchemaFrame skips them by magic. */
 					const installed = acceptSchemaFrame(view, schemaAsm);
 					if (installed)
 						schemaFields = installed;
@@ -626,13 +627,18 @@ function GpsFix_fixToLabel(status, label_id) {
 	setLabel(label_id, 'ERROR', 'red');
 }
 
+/* Set the text of every element with this id (the status labels appear on two tabs). */
+function setText(id, text) {
+	document.querySelectorAll('[id="' + id + '"]').forEach(function (el) { el.textContent = text; });
+}
+
 function getDataStatus() {
 	fetch("/status")
 		.then(r => r.ok ? r.json() : Promise.reject('Error ' + r.status))
 		.then(data => {
 			console.log("Refresh Status OK");
 			document.getElementById('label-status-serial-number').textContent    = data.configuration.serial_number;
-			document.getElementById('label-status-software-version').textContent = data.configuration.software_version;
+			setText('label-status-software-version', data.configuration.git_hash || data.configuration.software_version);
 
 			SysMgr_armingStatusToLabel(data.sysMgr.sysmgr_arm_state,     'label-status-arming');
 			document.getElementById('label-status-timestamp_ms').textContent = data.system.timestamp_ms + ' ms';
