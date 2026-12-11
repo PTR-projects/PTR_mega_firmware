@@ -8,74 +8,36 @@
 #include "esp_err.h"
 
 #include "CONFIG.h"
-#include "DataManager.h"
+#include "DataPackage.h"
 #include "LogSchema.h"
 
 static const char *TAG = "LogSchema";
 
 /**
- * @brief One column of the measurement log, in wire order.
- * advance is the number of bytes the cursor moves after this column.
+ * @brief One row generated from DataPackage_t (LogFields.inc).
+ * Whole values carry their byte offset. Bit-fields carry a setter instead,
+ * and LogSchema_layout() finds their byte and bit at init.
  */
 typedef struct {
 	const char *name;
 	uint8_t type;
 	uint8_t unit;
-	uint8_t bit_off;
+	uint16_t byte_off;
 	uint8_t bit_len;
-	uint8_t advance;
+	void (*set_bits)(DataPackage_t *pkg);
 	float scale;
 	float offset;
-} log_field_def_t;
+} log_field_gen_t;
 
-/* Same 43 CSV columns as the legacy parser. Scale 1 and offset 0 keep the numbers unchanged. */
-static const log_field_def_t log_fields[] = {
-	{ .name = "sys_time",            .type = LOG_TYPE_U32, .unit = LOG_UNIT_TICK_0_1MS, .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "accX",                .type = LOG_TYPE_F32, .unit = LOG_UNIT_G,          .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "accY",                .type = LOG_TYPE_F32, .unit = LOG_UNIT_G,          .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "accZ",                .type = LOG_TYPE_F32, .unit = LOG_UNIT_G,          .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "gyroX",               .type = LOG_TYPE_F32, .unit = LOG_UNIT_DPS,        .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "gyroY",               .type = LOG_TYPE_F32, .unit = LOG_UNIT_DPS,        .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "gyroZ",               .type = LOG_TYPE_F32, .unit = LOG_UNIT_DPS,        .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "magX",                .type = LOG_TYPE_F32, .unit = LOG_UNIT_RAW,        .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "magY",                .type = LOG_TYPE_F32, .unit = LOG_UNIT_RAW,        .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "magZ",                .type = LOG_TYPE_F32, .unit = LOG_UNIT_RAW,        .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "accHX",               .type = LOG_TYPE_F32, .unit = LOG_UNIT_G,          .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "accHY",               .type = LOG_TYPE_F32, .unit = LOG_UNIT_G,          .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "accHZ",               .type = LOG_TYPE_F32, .unit = LOG_UNIT_G,          .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "pressure",            .type = LOG_TYPE_F32, .unit = LOG_UNIT_PA,         .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "temp",                .type = LOG_TYPE_I8,  .unit = LOG_UNIT_DEGC,       .bit_off = 0, .bit_len = 0, .advance = 1, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "latitude",            .type = LOG_TYPE_F32, .unit = LOG_UNIT_DEG,        .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "longitude",           .type = LOG_TYPE_F32, .unit = LOG_UNIT_DEG,        .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "altitude_gnss",       .type = LOG_TYPE_F32, .unit = LOG_UNIT_M,          .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "gnss_sats",           .type = LOG_TYPE_U8,  .unit = LOG_UNIT_COUNT,      .bit_off = 0, .bit_len = 6, .advance = 0, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "gnss_fix",            .type = LOG_TYPE_U8,  .unit = LOG_UNIT_RAW,        .bit_off = 6, .bit_len = 2, .advance = 1, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "altitude_press",      .type = LOG_TYPE_F32, .unit = LOG_UNIT_M,          .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "altitude_kalman",     .type = LOG_TYPE_F32, .unit = LOG_UNIT_M,          .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "ascent_rate_kalman",  .type = LOG_TYPE_F32, .unit = LOG_UNIT_MPS,        .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "tilt",                .type = LOG_TYPE_U8,  .unit = LOG_UNIT_DEG,        .bit_off = 0, .bit_len = 0, .advance = 1, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "q0",                  .type = LOG_TYPE_F32, .unit = LOG_UNIT_NONE,       .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "q1",                  .type = LOG_TYPE_F32, .unit = LOG_UNIT_NONE,       .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "q2",                  .type = LOG_TYPE_F32, .unit = LOG_UNIT_NONE,       .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "q3",                  .type = LOG_TYPE_F32, .unit = LOG_UNIT_NONE,       .bit_off = 0, .bit_len = 0, .advance = 4, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "flightstate",         .type = LOG_TYPE_U8,  .unit = LOG_UNIT_RAW,        .bit_off = 0, .bit_len = 0, .advance = 1, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "ign1_cont",           .type = LOG_TYPE_U8,  .unit = LOG_UNIT_BOOL,       .bit_off = 0, .bit_len = 1, .advance = 0, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "ign2_cont",           .type = LOG_TYPE_U8,  .unit = LOG_UNIT_BOOL,       .bit_off = 1, .bit_len = 1, .advance = 0, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "ign3_cont",           .type = LOG_TYPE_U8,  .unit = LOG_UNIT_BOOL,       .bit_off = 2, .bit_len = 1, .advance = 0, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "ign4_cont",           .type = LOG_TYPE_U8,  .unit = LOG_UNIT_BOOL,       .bit_off = 3, .bit_len = 1, .advance = 0, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "ign1_state",          .type = LOG_TYPE_U8,  .unit = LOG_UNIT_BOOL,       .bit_off = 4, .bit_len = 1, .advance = 0, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "ign2_state",          .type = LOG_TYPE_U8,  .unit = LOG_UNIT_BOOL,       .bit_off = 5, .bit_len = 1, .advance = 0, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "ign3_state",          .type = LOG_TYPE_U8,  .unit = LOG_UNIT_BOOL,       .bit_off = 6, .bit_len = 1, .advance = 0, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "ign4_state",          .type = LOG_TYPE_U8,  .unit = LOG_UNIT_BOOL,       .bit_off = 7, .bit_len = 1, .advance = 1, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "vbat_mV",             .type = LOG_TYPE_U16, .unit = LOG_UNIT_MV,         .bit_off = 0, .bit_len = 0, .advance = 2, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "servo_1",             .type = LOG_TYPE_I8,  .unit = LOG_UNIT_PERCENT,    .bit_off = 0, .bit_len = 0, .advance = 1, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "servo_2",             .type = LOG_TYPE_I8,  .unit = LOG_UNIT_PERCENT,    .bit_off = 0, .bit_len = 0, .advance = 1, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "servo_3",             .type = LOG_TYPE_I8,  .unit = LOG_UNIT_PERCENT,    .bit_off = 0, .bit_len = 0, .advance = 1, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "servo_4",             .type = LOG_TYPE_I8,  .unit = LOG_UNIT_PERCENT,    .bit_off = 0, .bit_len = 0, .advance = 1, .scale = 1.0f, .offset = 0.0f },
-	{ .name = "servo_en",            .type = LOG_TYPE_U8,  .unit = LOG_UNIT_BOOL,       .bit_off = 0, .bit_len = 0, .advance = 1, .scale = 1.0f, .offset = 0.0f },
-};
+/* Generated by helpers/gen_log_schema.py from DataPackage.h. Do not edit. */
+#include "LogFields.inc"
 
-#define LOG_FIELD_COUNT  (sizeof(log_fields) / sizeof(log_fields[0]))
+#define LOG_FIELD_COUNT  (sizeof(log_fields_gen) / sizeof(log_fields_gen[0]))
+
+/* Wire description built from log_fields_gen by LogSchema_layout(). */
+static log_field_def_t log_fields[LOG_FIELD_COUNT];
+static uint16_t log_field_pos[LOG_FIELD_COUNT];	/* byte position in DataPackage_t */
+static uint16_t log_sample_end;					/* cursor after the last field */
 
 static uint8_t schema_blob[LOG_SCHEMA_BLOB_MAX];
 static uint16_t schema_blob_len;
@@ -87,13 +49,13 @@ static bool schema_built;
 
 _Static_assert(sizeof(log_schema_chunk_hdr_t) == LOG_SCHEMA_HDR_SIZE, "schema chunk header size");
 _Static_assert(LOG_SCHEMA_HDR_SIZE + LOG_SCHEMA_SLICE == LOG_SCHEMA_MAX_PAYLOAD, "schema slice size");
-_Static_assert(sizeof(DataPackage_t) == 112, "DataPackage_t size");
+_Static_assert(sizeof(DataPackage_t) <= LOG_SCHEMA_MAX_PAYLOAD, "DataPackage_t does not fit a SimpleFS frame");
 _Static_assert(LOG_FIELD_COUNT <= LOG_SCHEMA_MAX_FIELDS, "too many log fields");
 
 
-//----- Private helpers ----------
+//----- Shared helpers ----------
 
-static uint8_t LogSchema_typeSize(uint8_t type){
+uint8_t LogSchema_typeSize(uint8_t type){
 	switch(type){
 	case LOG_TYPE_I8:
 	case LOG_TYPE_U8:
@@ -114,7 +76,7 @@ static uint8_t LogSchema_typeSize(uint8_t type){
 }
 
 /* CRC-16/ARC, init 0xFFFF, poly 0xA001. Same algorithm as SimpleFS_crc16. */
-static uint16_t LogSchema_crc16(const uint8_t *buf, uint32_t len){
+uint16_t LogSchema_crc16(const uint8_t *buf, uint32_t len){
 	uint16_t crc = 0xFFFF;
 
 	for(uint32_t i = 0; i < len; i++){
@@ -130,6 +92,9 @@ static uint16_t LogSchema_crc16(const uint8_t *buf, uint32_t len){
 
 	return crc;
 }
+
+
+//----- Private helpers ----------
 
 static bool LogSchema_nameOk(const char *name){
 	size_t len = strlen(name);
@@ -154,6 +119,67 @@ static esp_err_t LogSchema_append(const void *src, uint16_t len){
 	}
 	memcpy(&schema_blob[schema_blob_len], src, len);
 	schema_blob_len = (uint16_t)(schema_blob_len + len);
+	return ESP_OK;
+}
+
+/**
+ * @brief Fill log_fields[] from the generated rows.
+ * Byte positions of whole values come from offsetof. A bit-field is set to all
+ * ones in a zeroed DataPackage_t; its first set bit gives its byte and bit, so
+ * the compiler's real bit-field order is used. advance is the distance to the
+ * next field's byte; the last field advances by its type size.
+ */
+static esp_err_t LogSchema_layout(void){
+	for(uint16_t i = 0; i < LOG_FIELD_COUNT; i++){
+		const log_field_gen_t *gen = &log_fields_gen[i];
+		log_field_def_t *field = &log_fields[i];
+
+		field->name = gen->name;
+		field->type = gen->type;
+		field->unit = gen->unit;
+		field->bit_off = 0;
+		field->bit_len = gen->bit_len;
+		field->advance = 0;
+		field->scale = gen->scale;
+		field->offset = gen->offset;
+
+		if(gen->set_bits == NULL){
+			log_field_pos[i] = gen->byte_off;
+		} else {
+			DataPackage_t probe;
+			const uint8_t *bytes = (const uint8_t *)&probe;
+			uint16_t bit = 0;
+
+			memset(&probe, 0, sizeof(probe));
+			gen->set_bits(&probe);
+			while(bit < sizeof(probe) * 8u && ((bytes[bit / 8u] >> (bit % 8u)) & 1u) == 0){
+				bit++;
+			}
+			if(bit >= sizeof(probe) * 8u){
+				ESP_LOGE(TAG, "%s: bit-field not found", gen->name);
+				return ESP_FAIL;
+			}
+			log_field_pos[i] = (uint16_t)(bit / 8u);
+			field->bit_off = (uint8_t)(bit % 8u);
+		}
+	}
+
+	for(uint16_t i = 0; i < LOG_FIELD_COUNT; i++){
+		uint8_t size = LogSchema_typeSize(log_fields[i].type);
+
+		if((uint32_t)i + 1u < LOG_FIELD_COUNT){
+			uint16_t next = log_field_pos[i + 1u];
+			if(next < log_field_pos[i] || next - log_field_pos[i] > UINT8_MAX){
+				ESP_LOGE(TAG, "%s: next field is not after it", log_fields[i].name);
+				return ESP_FAIL;
+			}
+			log_fields[i].advance = (uint8_t)(next - log_field_pos[i]);
+		} else {
+			log_fields[i].advance = size;
+		}
+	}
+
+	log_sample_end = (uint16_t)(log_field_pos[LOG_FIELD_COUNT - 1u] + log_fields[LOG_FIELD_COUNT - 1u].advance);
 	return ESP_OK;
 }
 
@@ -203,63 +229,6 @@ static esp_err_t LogSchema_build(void){
 	return ESP_OK;
 }
 
-static esp_err_t LogSchema_checkNamedOffset(const char *name, uint16_t cursor){
-	uint16_t expect = 0;
-	bool known = true;
-
-	if(strcmp(name, "sys_time") == 0){
-		expect = offsetof(DataPackage_t, sys_time);
-	} else if(strcmp(name, "accX") == 0){
-		expect = offsetof(DataPackage_t, sensors.accX);
-	} else if(strcmp(name, "pressure") == 0){
-		expect = offsetof(DataPackage_t, sensors.pressure);
-	} else if(strcmp(name, "temp") == 0){
-		expect = offsetof(DataPackage_t, sensors.temp);
-	} else if(strcmp(name, "latitude") == 0){
-		expect = offsetof(DataPackage_t, sensors.latitude);
-	} else if(strcmp(name, "tilt") == 0){
-		expect = offsetof(DataPackage_t, ahrs.tilt);
-	} else if(strcmp(name, "flightstate") == 0){
-		expect = offsetof(DataPackage_t, flightstate);
-	} else if(strcmp(name, "vbat_mV") == 0){
-		expect = offsetof(DataPackage_t, vbat_mV);
-	} else if(strcmp(name, "servo_en") == 0){
-		expect = offsetof(DataPackage_t, servo.servo_en);
-	} else {
-		known = false;
-	}
-
-	if(known && cursor != expect){
-		ESP_LOGE(TAG, "%s at %u, struct offset %u", name, cursor, expect);
-		return ESP_FAIL;
-	}
-	return ESP_OK;
-}
-
-static esp_err_t LogSchema_checkAdvance(uint16_t index, uint8_t size){
-	const log_field_def_t *field = &log_fields[index];
-	uint8_t expect;
-
-	if(field->bit_len == 0){
-		expect = size;
-	} else {
-		bool last = true;
-		if((uint32_t)index + 1u < LOG_FIELD_COUNT){
-			const log_field_def_t *next = &log_fields[index + 1u];
-			if(next->bit_len != 0 && next->bit_off > field->bit_off){
-				last = false;
-			}
-		}
-		expect = last ? size : 0;
-	}
-
-	if(field->advance != expect){
-		ESP_LOGE(TAG, "%s advance %u, expected %u", field->name, field->advance, expect);
-		return ESP_FAIL;
-	}
-	return ESP_OK;
-}
-
 static esp_err_t LogSchema_checkTable(void){
 	uint16_t cursor = 0;
 
@@ -280,44 +249,25 @@ static esp_err_t LogSchema_checkTable(void){
 			ESP_LOGE(TAG, "%s bits do not fit in the type", field->name);
 			return ESP_FAIL;
 		}
-		if(LogSchema_checkNamedOffset(field->name, cursor) != ESP_OK){
+		if(cursor != log_field_pos[i]){
+			ESP_LOGE(TAG, "%s at %u, struct offset %u", field->name, cursor, log_field_pos[i]);
 			return ESP_FAIL;
 		}
-		if(LogSchema_checkAdvance(i, size) != ESP_OK){
+		if((uint32_t)cursor + size > sizeof(DataPackage_t)){
+			ESP_LOGE(TAG, "%s ends past DataPackage_t", field->name);
+			return ESP_FAIL;
+		}
+		/* A whole value must not overlap the next field; bit-fields share a byte. */
+		if(field->bit_len == 0 && field->advance < size){
+			ESP_LOGE(TAG, "%s overlaps the next field", field->name);
 			return ESP_FAIL;
 		}
 
 		cursor = (uint16_t)(cursor + field->advance);
 	}
 
-	if(cursor != 108){
-		ESP_LOGE(TAG, "Schema cursor ends at %u, expected 108", cursor);
-		return ESP_FAIL;
-	}
-	if(cursor > sizeof(DataPackage_t)){
-		ESP_LOGE(TAG, "Schema cursor walks past DataPackage_t");
-		return ESP_FAIL;
-	}
-	return ESP_OK;
-}
-
-static esp_err_t LogSchema_checkIgnBits(void){
-	DataPackage_t package;
-	uint8_t ign_byte;
-
-	memset(&package, 0, sizeof(package));
-	package.ign.ign1_cont = 1;
-	ign_byte = *(uint8_t *)&package.ign;
-	if(ign_byte != 0x01){
-		ESP_LOGE(TAG, "ign1_cont is not bit 0 (byte 0x%02X)", ign_byte);
-		return ESP_FAIL;
-	}
-
-	memset(&package.ign, 0, sizeof(package.ign));
-	package.ign.ign4_state = 1;
-	ign_byte = *(uint8_t *)&package.ign;
-	if(ign_byte != 0x80){
-		ESP_LOGE(TAG, "ign4_state is not bit 7 (byte 0x%02X)", ign_byte);
+	if(cursor != log_sample_end || cursor > sizeof(DataPackage_t)){
+		ESP_LOGE(TAG, "Schema cursor ends at %u", cursor);
 		return ESP_FAIL;
 	}
 	return ESP_OK;
@@ -379,7 +329,7 @@ static esp_err_t LogSchema_checkBlob(void){
 		ESP_LOGE(TAG, "Blob has %u trailing bytes", (unsigned)(schema_blob_len - pos));
 		return ESP_FAIL;
 	}
-	if(cursor != 108){
+	if(cursor != log_sample_end){
 		ESP_LOGE(TAG, "Blob cursor ends at %u", cursor);
 		return ESP_FAIL;
 	}
@@ -457,6 +407,9 @@ esp_err_t LogSchema_init(void){
 	schema_built = false;
 	schema_next_chunk = 0;
 
+	if(LogSchema_layout() != ESP_OK){
+		return ESP_FAIL;
+	}
 	if(LogSchema_build() != ESP_OK){
 		return ESP_FAIL;
 	}
@@ -475,9 +428,6 @@ esp_err_t LogSchema_init(void){
 
 esp_err_t LogSchema_selfCheck(void){
 	if(LogSchema_checkTable() != ESP_OK){
-		return ESP_FAIL;
-	}
-	if(LogSchema_checkIgnBits() != ESP_OK){
 		return ESP_FAIL;
 	}
 	if(!schema_built){
@@ -499,6 +449,13 @@ void LogSchema_rewind(void){
 
 uint16_t LogSchema_size(void){
 	return schema_frame_size;
+}
+
+const log_field_def_t *LogSchema_fields(uint16_t *count){
+	if(count != NULL){
+		*count = schema_built ? (uint16_t)LOG_FIELD_COUNT : 0;
+	}
+	return schema_built ? log_fields : NULL;
 }
 
 esp_err_t LogSchema_generate(uint8_t *buf, uint16_t buf_size){

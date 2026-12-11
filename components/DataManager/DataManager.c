@@ -150,7 +150,8 @@ void IRAM_ATTR DM_collectFlash(DataPackage_t * package, int64_t time_us, Sensors
 	package->sensors.latitude 	= gps->latitude;
 	package->sensors.longitude 	= gps->longitude;
 	package->sensors.altitude_gnss = gps->altitude;
-	package->sensors.gnss_fix 	= ((gps->sats_in_use) & 0x3F) | (((uint8_t)(gps->fix)) << 6);
+	package->sensors.gnss_sats 	= (uint8_t)((gps->sats_in_use) & 0x3F);
+	package->sensors.gnss_fix 	= (uint8_t)(((uint8_t)(gps->fix)) & 0x03);
 
 	package->ahrs.altitude_press 	 = ahrs->altitudeP;
 	package->ahrs.altitude_kalman 	 = ahrs->altitude;

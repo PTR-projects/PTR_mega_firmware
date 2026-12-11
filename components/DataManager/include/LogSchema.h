@@ -20,10 +20,10 @@
  * cursor afterwards. Zero keeps the cursor on the same word so several names
  * can share one byte (GNSS fix packing, igniter flags).
  *
- * Changing DataPackage_t means editing the field table in LogSchema.c. The
- * web and SD parsers read this header from the log; they do not need a
- * matching table for new files. A file with no schema is still the legacy
- * fixed layout.
+ * The field table is generated from DataPackage_t and its @log member
+ * comments (DataPackage.h) by helpers/gen_log_schema.py into LogFields.inc.
+ * The web and SD decoders read this header from the log; they do not need a
+ * matching table.
  */
 
 #define LOG_SCHEMA_MAGIC        0x314C5450u  /*!< Bytes 'P''T''L''1' on the wire. */
@@ -93,6 +93,33 @@ typedef struct __attribute__((__packed__)) {
 } log_schema_chunk_hdr_t;
 
 /**
+ * @brief One column of the measurement log, in wire order.
+ * The decoded value is meas * scale - offset. bit_len 0 means the whole value;
+ * otherwise meas is the bit field of bit_len bits starting at bit_off.
+ * advance is the number of bytes the cursor moves after this column.
+ */
+typedef struct {
+	const char *name;
+	uint8_t type;		/*!< log_type_t */
+	uint8_t unit;		/*!< log_unit_t */
+	uint8_t bit_off;
+	uint8_t bit_len;
+	uint8_t advance;
+	float scale;
+	float offset;
+} log_field_def_t;
+
+/**
+ * @brief Size in bytes of a log_type_t value, 0 for an unknown type.
+ */
+uint8_t LogSchema_typeSize(uint8_t type);
+
+/**
+ * @brief CRC-16/ARC (init 0xFFFF, poly 0xA001), the same as SimpleFS_crc16.
+ */
+uint16_t LogSchema_crc16(const uint8_t *buf, uint32_t len);
+
+/**
  * @brief Build the schema blob and check it against DataPackage_t.
  * @return ESP_OK when the table, the blob, and the frame split agree.
  */
@@ -126,3 +153,10 @@ esp_err_t LogSchema_generate(uint8_t *buf, uint16_t buf_size);
  * @brief Length of the frame last copied by LogSchema_generate().
  */
 uint16_t LogSchema_size(void);
+
+/**
+ * @brief The field table the schema was built from (after LogSchema_init()).
+ * @param[out] count Number of fields, may be NULL.
+ * @return The table, or NULL if the schema is not built.
+ */
+const log_field_def_t *LogSchema_fields(uint16_t *count);

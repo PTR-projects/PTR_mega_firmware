@@ -61,11 +61,11 @@ Not every board has every feature. See [Supported boards](#supported-boards).
 - **SysMgr**: System manager. Collects the health state of every task, drives status/arm LEDs and auto-arming.
 
 **Data, storage and communication**
-- **DataManager**: Packs data into flash log frames (`DataPackage_t`) and RF frames, and passes them from the main task to the storage task through a ring buffer.
+- **DataManager**: Packs data into flash log frames (`DataPackage_t`) and RF frames, and passes them from the main task to the storage task through a ring buffer. The log schema written at the start of every log is generated from `DataPackage_t` and the `@log` comments on its members (`include/DataPackage.h`); `LogDecoder` turns a log back into CSV.
 - **Storage_driver**: Flight-log storage API over SimpleFS.
 - **SimpleFS_driver**: Append-only flight log filesystem (128-byte packets with CRC16) on the internal `storage` partition or on external SPI NOR.
 - **SPIFLASH_driver**: External SPI flash backend for SimpleFS on boards that provide `SPI_SLAVE_FLASH_PIN`.
-- **SD_driver**: Exports the flight log to an SD card on boards with `SD_ENABLED`.
+- **SD_driver**: Exports the flight log to an SD card on boards with `SD_ENABLED` (binary copy plus a CSV made with `LogDecoder`).
 - **SPI_driver**: Custom API for the shared SPI bus (see `EXTRA_CS.md`).
 - **PTR_DataPacket**: LoRa packet format (headers, message types, payloads), sender/target IDs and encryption.
 - **TMTC**: Telemetry and telecommand layer. Queues outgoing packets, sends with listen-before-talk, dispatches received packets.
@@ -86,7 +86,7 @@ Not every board has every feature. See [Supported boards](#supported-boards).
    ```
    The first build downloads the ESP-IDF toolchain and takes a while. Pick the environment from the [Supported boards](#supported-boards) table. Building without `-e` builds every board.
 
-The web interface sources are in `components/Web_driver/www_uncompressed/`. Each build minifies them into `components/Web_driver/www/` (the script installs `rcssmin`, `rjsmin` and `htmlmin` with pip if needed), so edit only `www_uncompressed/`.
+The web interface sources are in `components/Web_driver/www_uncompressed/`. Each `pio run` (build, `upload`, `uploadfs`) minifies them into `components/Web_driver/www/` (the script installs `rcssmin`, `rjsmin` and `htmlmin` with pip if needed), so edit only `www_uncompressed/`.
 
 ## Flashing firmware
 1. Connect the board with a USB cable. If it does not enter programming mode automatically, hold `boot`, press `rst`, then release `boot`.

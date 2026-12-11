@@ -131,7 +131,6 @@ const SFS_PACKET_SIZE = 128;
 const SFS_PREAMBLE = 0xAA55;
 const SFS_PREAMBLE_SCHEMA = 0xAA56;
 const SFS_PAYLOAD_OFFSET = 4;
-const DATAPACKAGE_SIZE = 112;
 
 const LOG_SCHEMA_MAGIC = 0x314C5450;
 const LOG_SCHEMA_VERSION = 1;
@@ -150,23 +149,6 @@ const LOG_TYPE_U32 = 6;
 const LOG_TYPE_F16 = 7;
 const LOG_TYPE_F32 = 8;
 const LOG_TYPE_F64 = 9;
-
-const CSV_HEADER = [
-	'sys_time',
-	'accX', 'accY', 'accZ',
-	'gyroX', 'gyroY', 'gyroZ',
-	'magX', 'magY', 'magZ',
-	'accHX', 'accHY', 'accHZ',
-	'pressure', 'temp',
-	'latitude', 'longitude', 'altitude_gnss', 'gnss_sats', 'gnss_fix',
-	'altitude_press', 'altitude_kalman', 'ascent_rate_kalman', 'tilt',
-	'q0', 'q1', 'q2', 'q3',
-	'flightstate',
-	'ign1_cont', 'ign2_cont', 'ign3_cont', 'ign4_cont',
-	'ign1_state', 'ign2_state', 'ign3_state', 'ign4_state',
-	'vbat_mV',
-	'servo_1', 'servo_2', 'servo_3', 'servo_4', 'servo_en'
-].join(';');
 
 function pauseStatusPolling() {
 	if (getDataIntervalID) {
@@ -206,37 +188,6 @@ function crc16_le(bytes, len) {
 		}
 	}
 	return crc & 0xFFFF;
-}
-
-/* Parse DataPackage_t at base offset inside a DataView (little-endian, packed) */
-function parseDataPackageCsvLine(view, base) {
-	const f = (o) => view.getFloat32(base + o, true);
-	const u8 = (o) => view.getUint8(base + o);
-	const i8 = (o) => view.getInt8(base + o);
-	const u16 = (o) => view.getUint16(base + o, true);
-	const u32 = (o) => view.getUint32(base + o, true);
-
-	const gnssRaw = u8(69);
-	const gnssSats = gnssRaw & 0x3F;
-	const gnssFix = (gnssRaw >> 6) & 0x03;
-	const ign = u8(100);
-
-	return [
-		u32(0),
-		f(4), f(8), f(12),
-		f(16), f(20), f(24),
-		f(28), f(32), f(36),
-		f(40), f(44), f(48),
-		f(52), i8(56),
-		f(57), f(61), f(65), gnssSats, gnssFix,
-		f(70), f(74), f(78), u8(82),
-		f(83), f(87), f(91), f(95),
-		u8(99),
-		(ign >> 0) & 1, (ign >> 1) & 1, (ign >> 2) & 1, (ign >> 3) & 1,
-		(ign >> 4) & 1, (ign >> 5) & 1, (ign >> 6) & 1, (ign >> 7) & 1,
-		u16(101),
-		i8(103), i8(104), i8(105), i8(106), u8(107)
-	].join(';');
 }
 
 function logTypeSize(type) {
@@ -525,6 +476,7 @@ async function storage_download_csv_handler() {
 		let leftover = new Uint8Array(0);
 		let rowCount = 0;
 		let skipped = 0;
+		let noSchema = 0;
 
 		while (true) {
 			const { done, value } = await reader.read();
@@ -547,18 +499,17 @@ async function storage_download_csv_handler() {
 					if (installed)
 						schemaFields = installed;
 				} else if (crcStored === crcCalc && pre === SFS_PREAMBLE) {
-					let line;
-					if (schemaFields)
-						line = decodeSchemaLine(view, SFS_PAYLOAD_OFFSET, schemaFields);
-					else
-						line = parseDataPackageCsvLine(view, SFS_PAYLOAD_OFFSET);
-					if (line === null) {
+					/* Columns come from the schema frames at the start of the log. */
+					const line = schemaFields
+						? decodeSchemaLine(view, SFS_PAYLOAD_OFFSET, schemaFields)
+						: null;
+					if (!schemaFields) {
+						noSchema++;
+					} else if (line === null) {
 						skipped++;
 					} else {
 						if (!headerWritten) {
-							const header = schemaFields
-								? schemaFields.map(function (field) { return field.name; }).join(';')
-								: CSV_HEADER;
+							const header = schemaFields.map(function (field) { return field.name; }).join(';');
 							csvParts.push(header + '\n');
 							headerWritten = true;
 						}
@@ -574,14 +525,17 @@ async function storage_download_csv_handler() {
 		}
 
 		if (rowCount === 0) {
-			alert(skipped > 0
-				? 'No valid measurement packets found (skipped ' + skipped + ').'
-				: 'Measurement log is empty.');
+			if (noSchema > 0)
+				alert('The log has no schema header (written by an old firmware version), so it cannot be converted to CSV. Download meas.bin instead.');
+			else
+				alert(skipped > 0
+					? 'No valid measurement packets found (skipped ' + skipped + ').'
+					: 'Measurement log is empty.');
 			return;
 		}
 
 		triggerCsvDownload(csvParts);
-		console.log('CSV download ready: ' + rowCount + ' rows, skipped ' + skipped);
+		console.log('CSV download ready: ' + rowCount + ' rows, skipped ' + skipped + ', without schema ' + noSchema);
 	} catch (err) {
 		console.error('CSV download failed', err);
 		alert('CSV download failed: ' + (err && err.message ? err.message : err));
