@@ -169,6 +169,11 @@ jobs:
       - name: Install CI tools
         run: pip install -r requirements-ci.txt
 
+      - name: Check generated log schema is committed
+        # LogFields.inc is generated from DataPackage.h; a stale copy means
+        # someone edited the struct without building with PlatformIO.
+        run: python components/DataManager/helpers/gen_log_schema.py --check
+
       - name: Run host tests
         run: |
           set -euo pipefail

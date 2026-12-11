@@ -11,75 +11,7 @@
 #include "Cansat_driver.h"
 #include "PTR_DataPacket.h"
 
-/**
- * @brief Data structure representing a data package.
- * A data package contains sensor readings, AHRS data, flight state information, and other data.
- *  Any change here must be matched in the LogSchema field table (LogSchema.c).
- *  The web and SD parsers read that table from the log header.
- */
-typedef struct __attribute__((__packed__)){
-	uint32_t sys_time;
-	struct __attribute__((__packed__)){
-		float accX;				/*!< Acceleration along the X-axis. */
-		float accY;				/*!< Acceleration along the Y-axis. */
-		float accZ;				/*!< Acceleration along the Z-axis. */
-
-		float gyroX;			/*!< Angular velocity around the X-axis. */
-		float gyroY;			/*!< Angular velocity around the Y-axis. */
-		float gyroZ;			/*!< Angular velocity around the Z-axis. */
-
-		float magX;				/*!< Magnetic field strength along the X-axis. */
-		float magY;				/*!< Magnetic field strength along the Y-axis. */
-		float magZ;				/*!< Magnetic field strength along the Z-axis. */
-
-		float accHX;			/*!< Acceleration along the X-axis (high range). */
-		float accHY;			/*!< Acceleration along the Y-axis (high range). */
-		float accHZ;			/*!< Acceleration along the Z-axis (high range). */
-
-		float pressure;			/*!< Barometric pressure. */
-		int8_t temp;			/*!< Temperature. */
-
-		float latitude;			/*!< Latitude (in degrees). */
-		float longitude;		/*!< Longitude (in degrees). */
-		float altitude_gnss;	/*!< Altitude from GNSS (Global Navigation Satellite System). */
-		int8_t gnss_fix;		/*!< GNSS fix status (0 = no fix, 1 = fix). */
-	} sensors;					/*!< Sensor readings. */
-
-	struct __attribute__((__packed__)){
-		float altitude_press;		/*!< Altitude derived from pressure. */
-		float altitude_kalman;		/*!< Altitude using Kalman filtering. */
-		float ascent_rate_kalman;	/*!< TODO */
-		uint8_t tilt;
-
-		float q0, q1, q2, q3;		/*!< Quaternions.  */
-	} ahrs;							/*!< Attitude and heading reference system (AHRS) data. */
-
-	uint8_t flightstate;	/*!< Flight state. */
-
-	struct __attribute__((__packed__)){
-		uint8_t ign1_cont : 1;			/*!< IGN1 continuity flag. */
-		uint8_t ign2_cont : 1;			/*!< IGN2 continuity flag. */
-		uint8_t ign3_cont : 1;			/*!< IGN3 continuity flag. */
-		uint8_t ign4_cont : 1;			/*!< IGN4 continuity flag. */
-
-		uint8_t ign1_state : 1;			/*!< IGN1 state flag. */
-		uint8_t ign2_state : 1;			/*!< IGN2 state flag. */
-		uint8_t ign3_state : 1;			/*!< IGN3 state flag. */
-		uint8_t ign4_state : 1;			/*!< IGN4 state flag. */
-	} ign;								/*!< Ignition system information. */
-
-	uint16_t vbat_mV;	/*!< Battery voltage (in millivolts). */
-
-	struct __attribute__((__packed__)){
-		int8_t servo_1;			/*!< Position of servo 1 (in %). */
-		int8_t servo_2;			/*!< Position of servo 2 (in %). */
-		int8_t servo_3;			/*!< Position of servo 3 (in %). */
-		int8_t servo_4;			/*!< Position of servo 4 (in %). */
-		uint8_t servo_en;		/*!< Servo enable flag. */
-	} servo;					/*!< Servo status information. */
-
-	uint8_t blank[4];
-} DataPackage_t;
+#include "DataPackage.h"
 
 typedef struct {
 	uint32_t timestamp_ms;
