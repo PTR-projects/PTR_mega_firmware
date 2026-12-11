@@ -36,6 +36,7 @@
 #include "SBUS_driver.h"
 #include "Cansat_driver.h"
 #include "Effector_driver.h"
+#include "effector_config.h"
 #include "BOARD_cfg.h"
 #include "SD_driver.h"
 
@@ -375,41 +376,12 @@ void task_kpptr_effector(void *pvParameter){
 		}
 	}
 
-	// Effector_init() sets type defaults for every output (igniters: 100 ms pulse,
-	// arming required). Flight events start with no actions: bind them here.
-	//
-	// Effector_bindEvent(event, effector, delay_ms, act, value)
-	//   event     EFFECTOR_EVENT_LIFTOFF, _BURNOUT_1, _IGNITION_2, _BURNOUT_2, _APOGEE,
-	//             _DROGUE_DEPLOY, _MAIN_DEPLOY, _LANDING, _CANSAT_BATCH_1..4
-	//   effector  EFFECTOR_IGN_1..4, EFFECTOR_SERVO_1..4, EFFECTOR_SBUS_1..8
-	//   delay_ms  0 = immediately, else this long after the event (10 ms steps, max 60000)
-	//   act       EFFECTOR_ACT_ACTIVATE / _DEACTIVATE / _SET (value -100..100)
-	// Up to 8 bindings per event, run in the order bound. Bindings to outputs the
-	// board does not have are rejected with an error in the log.
-	Effector_bindEvent(EFFECTOR_EVENT_IGNITION_2,    EFFECTOR_IGN_3, 0, EFFECTOR_ACT_ACTIVATE, 0);	// second stage
-	Effector_bindEvent(EFFECTOR_EVENT_DROGUE_DEPLOY, EFFECTOR_IGN_1, 0, EFFECTOR_ACT_ACTIVATE, 0);	// drogue
-	Effector_bindEvent(EFFECTOR_EVENT_MAIN_DEPLOY,   EFFECTOR_IGN_2, 0, EFFECTOR_ACT_ACTIVATE, 0);	// main
-
-#ifdef CFG_CANSAT_ROCKET
-	// Cansat release: Cansat_driver triggers EFFECTOR_EVENT_CANSAT_BATCH_1..4.
-	// S.BUS 2..5 = driver channel indices 1..4, the same channels as before (temporary,
-	// until the S.BUS rework). Release servos stay open once activated and work without
-	// arming (as before).
-	const effector_cfg_t cansat_cfg = {
-		.active_value       = 100,
-		.inactive_value     = 0,
-		.ignore_arm         = true,
-		.activation_time_ms = EFFECTOR_ACTIVATION_INFINITE,
-	};
-	Effector_configure(EFFECTOR_SBUS_2, &cansat_cfg);
-	Effector_configure(EFFECTOR_SBUS_3, &cansat_cfg);
-	Effector_configure(EFFECTOR_SBUS_4, &cansat_cfg);
-	Effector_configure(EFFECTOR_SBUS_5, &cansat_cfg);
-	Effector_bindEvent(EFFECTOR_EVENT_CANSAT_BATCH_1, EFFECTOR_SBUS_2, 0, EFFECTOR_ACT_ACTIVATE, 0);
-	Effector_bindEvent(EFFECTOR_EVENT_CANSAT_BATCH_2, EFFECTOR_SBUS_3, 0, EFFECTOR_ACT_ACTIVATE, 0);
-	Effector_bindEvent(EFFECTOR_EVENT_CANSAT_BATCH_3, EFFECTOR_SBUS_4, 0, EFFECTOR_ACT_ACTIVATE, 0);
-	Effector_bindEvent(EFFECTOR_EVENT_CANSAT_BATCH_4, EFFECTOR_SBUS_5, 0, EFFECTOR_ACT_ACTIVATE, 0);
-#endif
+	// Output configuration and flight event bindings (drogue, main, second stage,
+	// CanSat batches...): main/effector_config.h, generated with
+	// tools/effector-config/effector_config_generator.html - edit it there.
+	if(EffectorConfig_apply() != ESP_OK){
+		ESP_LOGE(TAG, "Effector configuration: some settings were rejected, see errors above");
+	}
 
 	ESP_LOGI(TAG, "Task Effetor - ready!");
 

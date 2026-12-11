@@ -52,7 +52,7 @@ Not every board has every feature. See [Supported boards](#supported-boards).
 
 **Flight logic and outputs**
 - **FlightStateDetector**: Detects flight phases (pre-flight, boost, second stage, apogee, drogue, main, landing) and handles arming.
-- **Effector_driver**: Drives the physical outputs (`EFFECTOR_IGN_1..4`, `EFFECTOR_SERVO_1..4`, `EFFECTOR_SBUS_1..8`) and runs **flight events** (liftoff, burnouts, second stage ignition, apogee, drogue, main, landing, CanSat batches 1–4). Events do nothing by default: `main.c` binds outputs to them with `Effector_bindEvent(event, effector, delay_ms, act, value)`, up to 8 per event, each with an optional delay.
+- **Effector_driver**: Drives the physical outputs (`EFFECTOR_IGN_1..4`, `EFFECTOR_SERVO_1..4`, `EFFECTOR_SBUS_1..8`) and runs **flight events** (liftoff, burnouts, second stage ignition, apogee, drogue, main, landing, CanSat batches 1–4). Events do nothing by default: outputs are bound to them in `main/effector_config.h` (up to 8 per event, each with an optional delay), which `main.c` applies with `EffectorConfig_apply()`. Don't edit that file by hand: generate it with `tools/effector-config/effector_config_generator.html` (open it in a browser; *Import .h…* loads the current file for editing).
 - **IGN_driver**: Drives igniter outputs.
 - **Servo_driver**: PWM servo outputs.
 - **SBUS_driver**: S.BUS output for servos or other compatible peripherals.
