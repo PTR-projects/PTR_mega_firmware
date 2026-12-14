@@ -30,6 +30,8 @@
 #include "Preferences.h"
 #include "DataManager.h"
 #include "LogSchema.h"
+#include "LogInfo.h"
+#include "BuildInfo.h"
 #include "PTR_DataPacket.h"
 #include "SysMgr.h"
 #include "Servo_driver.h"
@@ -222,6 +224,7 @@ void task_kpptr_storage(void *pvParameter){
 
 	DataPackage_t * DataPackage_ptr;
 	uint32_t write_error_cnt = 0;
+	bool log_info_written = false;
 
 	vTaskDelay(pdMS_TO_TICKS( 2000 ));
 	ESP_LOGI(TAG, "Task Storage - ready!");
@@ -260,6 +263,23 @@ void task_kpptr_storage(void *pvParameter){
 				}
 				continue;
 			}
+		}
+
+		/* Then one build info packet (commit, build time, computer), also before any sample. */
+		if(!log_info_written){
+			const log_info_src_t info_src = {
+				.git_hash = BUILD_INFO_GIT_HASH_FULL,
+				.dirty = BUILD_INFO_GIT_DIRTY != 0,
+				.build_date = BUILD_INFO_DATE,
+				.build_host = BUILD_INFO_HOST,
+			};
+			uint8_t info[LOG_SCHEMA_MAX_PAYLOAD];
+			uint16_t info_len = 0;
+			if(LogInfo_build(info, sizeof(info), &info_src, &info_len) != ESP_OK ||
+					Storage_writeHeader(info, info_len) == ESP_OK){
+				log_info_written = true;	/* a build error is not retried; a write error is */
+			}
+			continue;
 		}
 
 		// Skip if timeout occured (max 100ms)
@@ -571,6 +591,7 @@ void task_kpptr_sysmgr(void *pvParameter){
 void app_main(void)
 {
 	vTaskDelay(pdMS_TO_TICKS(5000)); //Delay used to monitor via serial, debug feature
+	ESP_LOGI(TAG, "Firmware commit %s, built %s on %s", BUILD_INFO_VERSION, BUILD_INFO_DATE, BUILD_INFO_HOST);
     nvs_flash_init();
     Web_storageInit();
     Preferences_init();

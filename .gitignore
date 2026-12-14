@@ -7,4 +7,5 @@
 build
 *.code-workspace
 __pycache__
+components/BOARD_cfg/include/BuildInfo_gen.h
 .vscode/extensions.json

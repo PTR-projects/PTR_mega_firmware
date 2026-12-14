@@ -7,6 +7,7 @@
 #include "esp_err.h"
 #include "esp_log.h"
 #include "Preferences.h"
+#include "BuildInfo.h"
 
 static const char *TAG = "Web_driver_json";
 
@@ -27,6 +28,7 @@ char* Web_driver_json_statusCreate(Web_driver_status_t status){
 	cJSON *configuration = cJSON_CreateObject();
 	cJSON_AddNumberToObject(configuration, "serial_number", status.serial_number);
 	cJSON_AddNumberToObject(configuration, "software_version", status.software_version);
+	cJSON_AddStringToObject(configuration, "git_hash", BUILD_INFO_VERSION);
 	cJSON_AddItemToObject(json, "configuration", configuration);
 
 	cJSON *system = cJSON_CreateObject();
